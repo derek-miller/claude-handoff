@@ -56,7 +56,6 @@ extension Engine {
                         moveDialogs.append(prompt)
                         return moveDialogResponse
                     }
-                    private func desktopOpen() -> Bool { desktopOpenFixture }
 
                 """)
             source = try replaceSpan(source, from: "    private func restartResponse(_ prompt: RestartPrompt)", to: "    private func cancelRestart", with: """

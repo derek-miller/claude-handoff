@@ -261,42 +261,75 @@ extension Engine {
             #expect(exists(path.join(h.paths["records"].str, guest, team)))
         }
 
-        @Test("a move refuses the empty folder Desktop left for another login personal organization as its destination")
-        func leftoverDestination() throws {
+        @Test("a move refuses an account folder under an organization that belongs to another account")
+        func foreignDestination() throws {
             let h = try home()
-            let (owner, guest) = (id(960), id(961))
-            let (ownerOrg, guestOrg) = (id(970), id(971))
-            for (name, account, org) in [("owner", owner, ownerOrg), ("guest", guest, guestOrg)] {
+            let (owner, guest, visitor) = (id(960), id(961), id(962))
+            let (ownerOrg, guestOrg, team, visitorOrg, club) = (id(970), id(971), id(972), id(973), id(974))
+            func login(_ name: String, _ account: String, _ org: String, _ organizationName: String, _ type: String? = nil) throws {
                 try mkdirp(path.join(h.root, ".claude-\(name)"))
-                try Accounts.login(path.join(h.root, ".claude-\(name)", ".claude.json"), account, org, "\(name)@example.com", "Personal")
+                try Accounts.login(path.join(h.root, ".claude-\(name)", ".claude.json"), account, org, "\(name.prefix(5))@example.com", organizationName, type)
             }
+            try login("owner", owner, ownerOrg, "Personal")
+            try login("owner-team", owner, team, "Shared Team", "team")
+            try login("guest", guest, guestOrg, "Personal")
             let records = h.paths["records"].str
-            let source = path.join(records, owner, ownerOrg, "local_\(id(980)).json")
-            try mkdirp(path.dirname(source))
-            try writeJSON(source, ["sessionId": Value("local_\(id(980))"), "cliSessionId": Value(id(980)), "cwd": "/tmp", "title": "Kept", "lastActivityAt": 2])
-            // Desktop paired the incoming login with the previous login's org while switching.
-            for root in [records, h.paths["agentSessions"].str] {
-                for org in [ownerOrg, guestOrg] {
-                    try mkdirp(path.join(root, guest, org))
-                    try writeJSON(path.join(root, guest, org, "scheduled-tasks.json"), ["scheduledTasks": []])
+            func record(_ account: String, _ org: String, _ n: Int) throws -> String {
+                let file = path.join(records, account, org, "local_\(id(n)).json")
+                try writeJSON(file, ["sessionId": Value("local_\(id(n))"), "cliSessionId": Value(id(n)), "cwd": "/tmp", "title": "Kept", "lastActivityAt": 2])
+                return file
+            }
+            // Desktop paired each incoming login with the previous login's org while switching.
+            for (account, org) in [(owner, ownerOrg), (owner, team), (guest, guestOrg), (guest, ownerOrg), (visitor, visitorOrg), (visitor, ownerOrg), (visitor, club)] {
+                for root in [records, h.paths["agentSessions"].str] {
+                    try mkdirp(path.join(root, account, org))
+                    try writeJSON(path.join(root, account, org, "scheduled-tasks.json"), ["scheduledTasks": []])
                 }
             }
-            deq(try leftovers(h.paths, try accounts(h.paths)).map { Value("\($0["account"])/\($0["org"])") }, [Value("\(guest)/\(ownerOrg)")])
+            // Desktop's profile for the visitor, as an earlier run remembered it: no login file names that account.
+            try mkdirp(h.paths["state"])
+            try writeJSON(h.paths["labels"].str, ["emails": [visitor: "visit@example.com"], "orgs": [:], "accounts": [:], "removed": [:],
+                                                  "members": [visitor: [Value(visitorOrg)]], "owners": [visitorOrg: Value(visitor)]])
+            func foreign() throws -> [String] {
+                try accounts(h.paths).elements.filter { $0["foreign"].truthy }.map { "\($0["account"])/\($0["org"])" }.sorted()
+            }
+            func refused(_ to: String, _ extra: [String] = []) throws -> Value {
+                let run = cli(h.root, ["--from", "\(owner) \(team)", "--to", to, "--json"] + extra)
+                eq(run.code, 1)
+                return try CLI.last(run.stdout)
+            }
+            let strays = ["\(guest)/\(ownerOrg)", "\(visitor)/\(club)", "\(visitor)/\(ownerOrg)"].sorted()
 
-            let refused = cli(h.root, ["--from", "\(owner) \(ownerOrg)", "--to", "\(guest) \(ownerOrg)", "--json"])
-            eq(refused.code, 1)
-            let event = try CLI.last(refused.stdout)
-            eq(event["code"], "LEFTOVER_TARGET")
+            // Every folder empty: the leftover heuristic names none of these, the owners still do.
+            deq(Value.strings(try foreign()), Value.strings(strays))
+            deq(try leftovers(h.paths, try accounts(h.paths)), [])
+            let source = try record(owner, team, 980)
+            let event = try refused("\(guest) \(ownerOrg)")
+            eq(event["code"], "FOREIGN_TARGET")
             eq(event["ok"], false)
-            ok(event["reason"].str.contains("guest@example.com · Personal · \(short(ownerOrg)) is an empty folder"))
+            ok(event["reason"].str.hasPrefix("guest@example.com · Personal · \(short(ownerOrg)) is not a login"))
             ok(event["reason"].str.hasSuffix("Move to guest@example.com · Personal · \(short(guestOrg)) instead."))
             ok(exists(source))
             #expect(try FileManager.default.contentsOfDirectory(atPath: path.join(records, guest, ownerOrg)) == ["scheduled-tasks.json"])
-            // A dry run is refused the same way, and the login's own folder is still a destination.
-            eq(try CLI.last(cli(h.root, ["--from", "\(owner) \(ownerOrg)", "--to", "\(guest) \(ownerOrg)", "--dry-run", "--json"]).stdout)["code"], "LEFTOVER_TARGET")
-            let allowed = try CLI.last(cli(h.root, ["--from", "\(owner) \(ownerOrg)", "--to", "\(guest) \(guestOrg)", "--dry-run", "--json"]).stdout)
-            #expect(allowed["code"] !== "LEFTOVER_TARGET")
-            eq(allowed["dry"], true)
+            eq(try refused("\(guest) \(ownerOrg)", ["--dry-run"])["code"], "FOREIGN_TARGET")
+            eq(try refused("\(visitor) \(club)")["code"], "FOREIGN_TARGET")
+            eq(try refused("\(visitor) \(ownerOrg)")["code"], "FOREIGN_TARGET")
+
+            // After a move into the stray folder: it holds the sessions and the owner's own folder is empty.
+            _ = try record(guest, ownerOrg, 981)
+            deq(Value.strings(try foreign()), Value.strings(strays))
+            eq(try refused("\(guest) \(ownerOrg)")["code"], "FOREIGN_TARGET")
+            for to in ["\(owner) \(ownerOrg)", "\(guest) \(guestOrg)", "\(visitor) \(visitorOrg)"] {
+                let allowed = try CLI.last(cli(h.root, ["--from", "\(owner) \(team)", "--to", to, "--dry-run", "--json"]).stdout)
+                #expect(allowed["code"] !== "FOREIGN_TARGET", "\(to)")
+                eq(allowed["dry"], true)
+            }
+            // The stray folder is still a source, so its sessions can go back.
+            let back = try CLI.last(cli(h.root, ["--from", "\(guest) \(ownerOrg)", "--to", "\(owner) \(ownerOrg)", "--dry-run", "--json"]).stdout)
+            #expect(back["code"] !== "FOREIGN_TARGET")
+            eq(back["dry"], true)
+            // A folder nothing else describes is left alone: Q in the shared fixture is only a Desktop folder.
+            #expect(!(try h.account("Q"))["foreign"].truthy)
         }
 
         @Test("tidy clears an emptied account from every Desktop folder but a scratch folder a session still uses")
