@@ -261,6 +261,44 @@ extension Engine {
             #expect(exists(path.join(h.paths["records"].str, guest, team)))
         }
 
+        @Test("a move refuses the empty folder Desktop left for another login personal organization as its destination")
+        func leftoverDestination() throws {
+            let h = try home()
+            let (owner, guest) = (id(960), id(961))
+            let (ownerOrg, guestOrg) = (id(970), id(971))
+            for (name, account, org) in [("owner", owner, ownerOrg), ("guest", guest, guestOrg)] {
+                try mkdirp(path.join(h.root, ".claude-\(name)"))
+                try Accounts.login(path.join(h.root, ".claude-\(name)", ".claude.json"), account, org, "\(name)@example.com", "Personal")
+            }
+            let records = h.paths["records"].str
+            let source = path.join(records, owner, ownerOrg, "local_\(id(980)).json")
+            try mkdirp(path.dirname(source))
+            try writeJSON(source, ["sessionId": Value("local_\(id(980))"), "cliSessionId": Value(id(980)), "cwd": "/tmp", "title": "Kept", "lastActivityAt": 2])
+            // Desktop paired the incoming login with the previous login's org while switching.
+            for root in [records, h.paths["agentSessions"].str] {
+                for org in [ownerOrg, guestOrg] {
+                    try mkdirp(path.join(root, guest, org))
+                    try writeJSON(path.join(root, guest, org, "scheduled-tasks.json"), ["scheduledTasks": []])
+                }
+            }
+            deq(try leftovers(h.paths, try accounts(h.paths)).map { Value("\($0["account"])/\($0["org"])") }, [Value("\(guest)/\(ownerOrg)")])
+
+            let refused = cli(h.root, ["--from", "\(owner) \(ownerOrg)", "--to", "\(guest) \(ownerOrg)", "--json"])
+            eq(refused.code, 1)
+            let event = try CLI.last(refused.stdout)
+            eq(event["code"], "LEFTOVER_TARGET")
+            eq(event["ok"], false)
+            ok(event["reason"].str.contains("guest@example.com · Personal · \(short(ownerOrg)) is an empty folder"))
+            ok(event["reason"].str.hasSuffix("Move to guest@example.com · Personal · \(short(guestOrg)) instead."))
+            ok(exists(source))
+            #expect(try FileManager.default.contentsOfDirectory(atPath: path.join(records, guest, ownerOrg)) == ["scheduled-tasks.json"])
+            // A dry run is refused the same way, and the login's own folder is still a destination.
+            eq(try CLI.last(cli(h.root, ["--from", "\(owner) \(ownerOrg)", "--to", "\(guest) \(ownerOrg)", "--dry-run", "--json"]).stdout)["code"], "LEFTOVER_TARGET")
+            let allowed = try CLI.last(cli(h.root, ["--from", "\(owner) \(ownerOrg)", "--to", "\(guest) \(guestOrg)", "--dry-run", "--json"]).stdout)
+            #expect(allowed["code"] !== "LEFTOVER_TARGET")
+            eq(allowed["dry"], true)
+        }
+
         @Test("tidy clears an emptied account from every Desktop folder but a scratch folder a session still uses")
         func tidyClearsEveryFolder() throws {
             let h = try home()

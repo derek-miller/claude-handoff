@@ -1,8 +1,67 @@
 import AppKit
 
 enum StateChecks {
+    // Every move is confirmed first, waits for Claude to close, and never targets a folder Desktop left behind.
+    @MainActor
+    static func moveConfirmation() {
+        let home = "you@home.com · Personal", work = "you@work.com · Acme Inc."
+        let asked = Model(demo: Demo.accounts)
+        asked.selectTarget(Demo.accounts[2].id)
+        moveDialogResponse = .alertSecondButtonReturn
+        asked.move()
+        precondition(requests.isEmpty && !asked.running && !asked.awaitingQuit && asked.ready && moveDialogs.count == 1)
+        let prompt = moveDialogs[0]
+        precondition(prompt.title == "Move sessions to \(home)?" && prompt.confirm == "Move" && prompt.signedIn == work && prompt.signedInSource && !prompt.desktopOpen)
+        precondition(prompt.body.hasPrefix("From: \(work), you@work.com · Personal, you@work2.com · Northwind\nTo: \(home)\n\nClaude is signed in to \(work), a login you are moving sessions from."))
+        precondition(prompt.body.hasSuffix("Claude is closed, so the move can start now. Afterwards, sign Claude in to \(home) to see them."))
+        let elsewhere = MovePrompt(sources: [home], destination: work, signedIn: work, signedInSource: false, desktopOpen: true)
+        precondition(elsewhere.login == "Make sure From is the Claude login you want to move sessions from. Claude is signed in to \(work), which is not one of them.")
+        precondition(MovePrompt(sources: [home], destination: work, signedIn: nil, signedInSource: false, desktopOpen: false).login == "Make sure From is the Claude login you want to move sessions from.")
+
+        moveDialogResponse = .alertFirstButtonReturn
+        desktopOpenFixture = true
+        asked.move()
+        precondition(moveDialogs.count == 2 && moveDialogs[1].desktopOpen && moveDialogs[1].confirm == "Wait for Claude to quit")
+        precondition(moveDialogs[1].body.contains("Claude must be closed before the move. Quit Claude, and Claude Handoff will wait until it has closed and then move the sessions."))
+        precondition(requests.isEmpty && asked.awaitingQuit && !asked.running && !asked.canMutate && !asked.ready && asked.updatesBlocked)
+        precondition(asked.primaryTitle == "Stop waiting" && asked.displaySummary == "Quit Claude to start the move. Waiting for Claude to close.")
+        let chosen = asked.to, sources = asked.from
+        asked.selectTarget(Demo.accounts[3].id)
+        asked.toggle(Demo.accounts[0].id)
+        asked.reset()
+        asked.undo()
+        asked.quitCheck()
+        precondition(requests.isEmpty && asked.awaitingQuit && asked.to == chosen && asked.from == sources)
+        asked.primary()
+        precondition(requests.isEmpty && !asked.awaitingQuit && asked.ready && asked.primaryTitle == "Move" && asked.displaySummary == "Move cancelled. Nothing was moved.")
+        desktopOpenFixture = false
+        asked.quitCheck()
+        precondition(requests.isEmpty && !asked.running)
+
+        desktopOpenFixture = true
+        asked.move()
+        precondition(requests.isEmpty && asked.awaitingQuit)
+        desktopOpenFixture = false
+        asked.quitCheck()
+        precondition(!asked.awaitingQuit && asked.running && requests.count == 1)
+        precondition(requests[0].0 == ["--from", "work acme", "--from", "work work-personal", "--from", "work2 northwind", "--to", "home home-personal", "--json"])
+
+        var folder = Demo.accounts[3]
+        folder.leftover = true
+        folder.sessions = 0
+        let guarded = Model(demo: Array(Demo.accounts.prefix(3)) + [folder])
+        precondition(!guarded.canTarget(folder) && guarded.to == Demo.accounts[1].id)
+        guarded.selectTarget(folder.id)
+        precondition(guarded.to == Demo.accounts[1].id)
+        precondition(Row(account: folder, radio: true, selected: false, muted: true, action: {}).tagLabels == ["empty folder"])
+        precondition(Row(account: folder, radio: false, selected: false, muted: true, tag: "no sessions", action: {}).tagLabels == ["no sessions"])
+        requests = []
+        moveDialogs = []
+    }
+
     @MainActor
     static func run() {
+        moveConfirmation()
         let captured = try! JSONSerialization.jsonObject(with: fixtureData("CAPTURED_RESTART_PROGRESS")) as! [[String: Any]]
         let replay = Model(demo: Demo.accounts)
         replay.begin()

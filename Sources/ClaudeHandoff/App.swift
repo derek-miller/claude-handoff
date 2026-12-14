@@ -211,6 +211,38 @@ struct RestartPrompt {
     }
 }
 
+// Shown before every move: which logins are involved, and that Claude has to be closed first.
+struct MovePrompt {
+    let sources: [String]
+    let destination: String
+    // The login Claude is signed in to, when known, and whether sessions are moving from it.
+    let signedIn: String?
+    let signedInSource: Bool
+    let desktopOpen: Bool
+    var title: String { "Move sessions to \(destination)?" }
+    var confirm: String { desktopOpen ? "Wait for Claude to quit" : "Move" }
+    var login: String {
+        guard let signedIn else { return "Make sure From is the Claude login you want to move sessions from." }
+        if signedInSource { return "Claude is signed in to \(signedIn), a login you are moving sessions from." }
+        return "Make sure From is the Claude login you want to move sessions from. Claude is signed in to \(signedIn), which is not one of them."
+    }
+    var body: String {
+        "From: \(sources.joined(separator: ", "))\nTo: \(destination)\n\n\(login)\n\n"
+            + (desktopOpen ? "Claude must be closed before the move. Quit Claude, and Claude Handoff will wait until it has closed and then move the sessions." : "Claude is closed, so the move can start now.")
+            + " Afterwards, sign Claude in to \(destination) to see them."
+    }
+    func alert() -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.icon = NSImage(named: NSImage.cautionName)
+        alert.messageText = title
+        alert.informativeText = body
+        alert.addButton(withTitle: confirm)
+        alert.addButton(withTitle: "Cancel")
+        return alert
+    }
+}
+
 extension String {
     var sentence: String { prefix(1).uppercased() + dropFirst() }
     var punctuated: String { hasSuffix(".") ? self : self + "." }
@@ -326,6 +358,10 @@ final class Model: ObservableObject {
     @Published var running = false
     @Published private(set) var sweeping = false
     @Published private(set) var sourceActivity: Event?
+    // A confirmed move that starts once Claude has closed.
+    @Published private(set) var awaitingQuit = false
+    private var afterQuit: (() -> Void)?
+    private var quitWaiter: AnyCancellable?
     private var queued: (() -> Void)?
     private var followUp: (() -> Void)?
     private var left: [(String, String)] = []
@@ -427,7 +463,7 @@ final class Model: ObservableObject {
     }
     var activePendingAccount: Account? { pendingAccounts.first { $0.active == true } }
     var recoveryProblem: RecoveryProblem? { accounts.compactMap(\.recoveryProblem).first }
-    var canMutate: Bool { !running && !tidying && !updating && recoveryProblem == nil && !recoveryBlocked }
+    var canMutate: Bool { !running && !awaitingQuit && !tidying && !updating && recoveryProblem == nil && !recoveryBlocked }
     var leftoverCount: Int { accounts.filter { $0.leftover == true }.count }
     var undoPending: Bool { pendingAccounts.contains { $0.pending == "undo" } }
     var directActions: Bool { screen == .blocked }
@@ -441,7 +477,7 @@ final class Model: ObservableObject {
     }
     // Sparkle replaces and relaunches the app, so only offer it when no operation is in flight.
     private var canUpdate: Bool { !snapshot && canMutate && pendingAccounts.isEmpty && !directActions && Updates.shared.available }
-    var updatesBlocked: Bool { running || sweeping || !pendingAccounts.isEmpty }
+    var updatesBlocked: Bool { running || awaitingQuit || sweeping || !pendingAccounts.isEmpty }
 
     func update() {
         guard canUpdate else { return }
@@ -508,6 +544,7 @@ final class Model: ObservableObject {
     }
     private func oldCopies(_ account: Account) -> String { account.pendingCount.map { quantity($0, "old copy", "old copies") } ?? "Old copies" }
     var primaryTitle: String? {
+        if awaitingQuit { return "Stop waiting" }
         guard canMutate else { return nil }
         if stopped && !operationArgs.isEmpty && continuationArgs.isEmpty { return nil }
         if reviewRestart && !operationArgs.isEmpty { return restartReviewTitle }
@@ -519,6 +556,7 @@ final class Model: ObservableObject {
         return ready ? "Move" : nil
     }
     func primary() {
+        if awaitingQuit { return stopWaiting() }
         if stopped && !operationArgs.isEmpty && continuationArgs.isEmpty { return }
         if reviewRestart || retryable { guard canMutate, !continuationArgs.isEmpty else { return }; start(continuationArgs) }
         else if !movable { finishPending() }
@@ -620,9 +658,12 @@ final class Model: ObservableObject {
     }
 
     func canSource(_ account: Account) -> Bool { account.id != to && holdsWork(account) }
+    // An empty folder Desktop left for an account under another login's org. Desktop never opens that pair,
+    // so sessions moved there would show in no sidebar.
+    func canTarget(_ account: Account) -> Bool { account.leftover != true }
 
     func toggle(_ id: String) {
-        guard !running, let account = accounts.first(where: { $0.id == id }), canSource(account) else { return }
+        guard !running, !awaitingQuit, let account = accounts.first(where: { $0.id == id }), canSource(account) else { return }
         if selectionComplete { excluded = Set(accounts.map(\.id)) }
         clearResult()
         if from.contains(id) { excluded.insert(id) } else { excluded.remove(id) }
@@ -630,7 +671,7 @@ final class Model: ObservableObject {
     }
 
     func selectTarget(_ id: String) {
-        guard !running else { return }
+        guard !running, !awaitingQuit, accounts.first(where: { $0.id == id }).map(canTarget) != false else { return }
         if from.isEmpty { excluded = [] }
         clearResult()
         if let old = to, old != id, let vacated = lanes.first(where: { $0.value == old })?.key, let taken = lanes.first(where: { $0.value == id })?.key {
@@ -643,7 +684,7 @@ final class Model: ObservableObject {
     }
 
     func reset() {
-        guard !running, !updating, movable else { return }
+        guard !running, !awaitingQuit, !updating, movable else { return }
         dismiss()
         clearResult()
         completion = nil
@@ -660,7 +701,7 @@ final class Model: ObservableObject {
     }
 
     private func settle() {
-        if let selected = to, !accounts.contains(where: { $0.id == selected }) {
+        if let selected = to, accounts.first(where: { $0.id == selected }).map({ canTarget($0) || !movable }) != true {
             to = nil
             targetChosen = false
         }
@@ -670,7 +711,7 @@ final class Model: ObservableObject {
             to = destination
         } else if !targetChosen {
             let recent = accounts.filter(listed).sorted { ($0.activeAt ?? 0) > ($1.activeAt ?? 0) }
-            to = accounts.first(where: { $0.active == true }).flatMap { current in recent.first { $0.id != current.id }?.id }
+            to = accounts.first(where: { $0.active == true }).flatMap { current in recent.first { $0.id != current.id && canTarget($0) }?.id }
         }
         let ids = accounts.map(\.id)
         var next = lanes.filter { ids.contains($0.key) && ids.contains($0.value) }
@@ -742,10 +783,49 @@ final class Model: ObservableObject {
         guard ready, let target = accounts.first(where: { $0.id == to }) else { return }
         let args = accounts.filter { from.contains($0.id) }.flatMap { ["--from", $0.selector] } + ["--to", target.selector] + (cloudMoves ? ["--cloud"] : []) + ["--json"]
         let checks = leaveChecks, kept = pendingAccounts.map { ("kept", "\(oldCopies($0)) left unarchived in \($0.label)") }
-        dismiss()
-        left = []
-        if !checks.isEmpty { followUp = { [weak self] in self?.left = kept; self?.start(args) } }
-        start(checks.isEmpty ? args : leave(checks))
+        let go = { [weak self] in
+            guard let self else { return }
+            self.dismiss()
+            self.left = []
+            if !checks.isEmpty { self.followUp = { [weak self] in self?.left = kept; self?.start(args) } }
+            self.start(checks.isEmpty ? args : self.leave(checks))
+        }
+        let sources = accounts.filter { from.contains($0.id) }, open = desktopOpen()
+        let prompt = MovePrompt(sources: sources.map(\.label), destination: target.label, signedIn: accounts.first(where: { $0.active == true })?.label,
+                                signedInSource: sources.contains { $0.active == true }, desktopOpen: open)
+        guard moveResponse(prompt) == .alertFirstButtonReturn else { return }
+        if open { waitForQuit(go) } else { go() }
+    }
+
+    // Holds a confirmed move until Claude has closed, so no session is open in Desktop while its record moves.
+    private func waitForQuit(_ action: @escaping () -> Void) {
+        afterQuit = action
+        awaitingQuit = true
+        completion = nil
+        note = "Quit Claude to start the move. Waiting for Claude to close."
+        symbol = "hourglass"
+        quitWaiter = Timer.publish(every: 1, on: .main, in: .common).autoconnect().sink { [weak self] _ in self?.quitCheck() }
+    }
+
+    func quitCheck() {
+        guard awaitingQuit, !desktopOpen() else { return }
+        let action = afterQuit
+        endWaiting()
+        note = ""
+        action?()
+    }
+
+    func stopWaiting() {
+        guard awaitingQuit else { return }
+        endWaiting()
+        note = "Move cancelled. Nothing was moved."
+    }
+
+    private func endWaiting() {
+        quitWaiter = nil
+        afterQuit = nil
+        awaitingQuit = false
+        symbol = "arrow.left.arrow.right"
     }
 
     func undo() {
@@ -941,6 +1021,7 @@ final class Model: ObservableObject {
         case "RESTART_EXTERNAL_WORKER": return "an external Claude session is still running"
         case "LOCAL_VERIFICATION_FAILED": return "the moved history needs verification"
         case "MOVE_BLOCKED": return "the remaining sessions could not be moved"
+        case "LEFTOVER_TARGET": return "that destination is an empty folder Claude left behind, not a login it opens"
         default: return "the operation did not complete"
         }
     }
@@ -1065,6 +1146,14 @@ final class Model: ObservableObject {
             cancelRestart(plan)
         }
     }
+
+    private func moveResponse(_ prompt: MovePrompt) -> NSApplication.ModalResponse {
+        let alert = prompt.alert()
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal()
+    }
+
+    private func desktopOpen() -> Bool { !NSRunningApplication.runningApplications(withBundleIdentifier: "com.anthropic.claudefordesktop").isEmpty }
 
     private func restartResponse(_ prompt: RestartPrompt) -> (NSApplication.ModalResponse, Bool) {
         let alert = prompt.alert()
@@ -1392,7 +1481,7 @@ struct Row: View {
     var onRemove: (() -> Void)? = nil
     var removing = false
     let action: () -> Void
-    var tagLabels: [String] { [account.active == true ? "active" : nil, radio ? nil : tag].compactMap { $0 } }
+    var tagLabels: [String] { [account.active == true ? "active" : nil, radio ? (account.leftover == true ? "empty folder" : nil) : tag].compactMap { $0 } }
 
     var body: some View {
         Button(action: action) {
@@ -1404,7 +1493,7 @@ struct Row: View {
                     Text(account.name).font(.system(size: 13, weight: selected ? .semibold : .medium)).lineLimit(1).truncationMode(.middle)
                     HStack(spacing: 6) {
                         Text(account.plan).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                        ForEach(tagLabels, id: \.self) { text in Tag(text: text, color: text == "active" ? .green : text == "no sessions" ? .gray : .orange) }
+                        ForEach(tagLabels, id: \.self) { text in Tag(text: text, color: text == "active" ? .green : ["no sessions", "empty folder"].contains(text) ? .gray : .orange) }
                     }
                 }
                 Spacer(minLength: 0)
@@ -1680,7 +1769,8 @@ struct Panel: View {
             Spacer(minLength: Panel.gap)
             column("To") {
                 ForEach(model.visibleAccounts) { account in
-                    Row(account: account, radio: true, selected: model.to == account.id, muted: false) { model.selectTarget(account.id) }
+                    Row(account: account, radio: true, selected: model.to == account.id, muted: !model.canTarget(account)) { model.selectTarget(account.id) }
+                        .help(model.canTarget(account) ? "" : "Claude left this empty folder while switching logins. It is not a login Claude opens, so sessions cannot move here.")
                 }
             }
             .frame(width: width, alignment: .leading)

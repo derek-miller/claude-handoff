@@ -23,13 +23,15 @@ The app is signed with a Developer ID and notarized by Apple.
 1. Open the panel from the menu bar.
 2. Under **From**, tick the accounts whose sessions you want. Accounts with nothing to move show a grey *no sessions* tag.
 3. Under **To**, pick the account you want them in, then click **Move**.
-4. Sign Claude Desktop into that account. The sessions are in the sidebar.
+4. Check the confirmation: it names the logins you are moving from and to, and says which one Claude is signed in to.
+5. Quit Claude if it is open. The move waits until Claude has closed, then starts on its own.
+6. Sign Claude Desktop into the **To** account. The sessions are in the sidebar.
 
 Moves stay on your Mac. Tick **Also archive old copies on claude.ai** to archive the old accounts' Remote Control copies as well. Claude has to be signed in to each old account for that, so the move can wait for a sign-in.
 
-If a session is open in Desktop, the panel asks before restarting Claude, or you can move everything else and leave that one for later. **Undo last move** puts everything back.
+The CLI can move while Desktop is running. If a session is open there, it asks before restarting Claude, or you can move everything else and leave that one for later; the panel finishes such a move the same way. **Undo last move** puts everything back.
 
-Desktop sometimes leaves empty folders behind when you switch logins, which show up as duplicate accounts. **Clean up empty folders** sets them aside, and the ⓧ on an empty account removes just that one.
+Desktop sometimes leaves empty folders behind when you switch logins, which show up as duplicate accounts. They pair an account with another login's personal organization, a pair Desktop never opens, so a session moved into one would show in no sidebar. Under **To** they are tagged *empty folder* and can't be picked, and the CLI refuses one as `--to`. **Clean up empty folders** sets them aside, and the ⓧ on an empty account removes just that one.
 
 ### Command line
 

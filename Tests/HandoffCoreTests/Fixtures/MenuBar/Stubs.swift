@@ -22,6 +22,10 @@ import AppKit
 @MainActor func scheduleBadgeReset(_ action: @escaping () -> Void) { badgeResets.append(action) }
 @MainActor var restartDialogs: [RestartPrompt] = []
 @MainActor var restartDialogResponse: (NSApplication.ModalResponse, Bool) = (.alertThirdButtonReturn, false)
+// The move confirmation is answered Move, with Claude closed, unless a check says otherwise.
+@MainActor var moveDialogs: [MovePrompt] = []
+@MainActor var moveDialogResponse = NSApplication.ModalResponse.alertFirstButtonReturn
+@MainActor var desktopOpenFixture = false
 @MainActor var notices: [String] = []
 @MainActor var launches: [(Process, (Int32, String) -> Void)] = []
 extension Model {
