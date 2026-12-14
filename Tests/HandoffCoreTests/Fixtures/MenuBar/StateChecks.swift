@@ -10,14 +10,36 @@ enum StateChecks {
         asked.move()
         precondition(requests.isEmpty && !asked.running && asked.ready && moveDialogs.count == 1)
         let prompt = moveDialogs[0]
-        precondition(prompt.title == "Move sessions to \(home)?" && prompt.signedIn == work && prompt.signedInSource)
+        precondition(prompt.title == "Move sessions to \(home)?" && prompt.confirm == "Move" && prompt.signedIn == work && prompt.signedInSource && !prompt.desktopOpen)
         precondition(prompt.body == "From: \(work), you@work.com · Personal, you@work2.com · Northwind\nTo: \(home)\n\nClaude is signed in to \(work), a login you are moving sessions from.\n\nAfterwards, sign Claude in to \(home) to see them.")
-        let elsewhere = MovePrompt(sources: [home], destination: work, signedIn: work, signedInSource: false)
+        let elsewhere = MovePrompt(sources: [home], destination: work, signedIn: work, signedInSource: false, desktopOpen: true)
+        precondition(elsewhere.confirm == "Wait for Claude to quit" && elsewhere.body.contains("\n\nClaude must be closed before the move. Quit Claude, and Claude Handoff will wait until it has closed and then move the sessions. Afterwards, sign"))
         precondition(elsewhere.login == "Make sure From is the Claude login you want to move sessions from. Claude is signed in to \(work), which is not one of them.")
-        precondition(MovePrompt(sources: [home], destination: work, signedIn: nil, signedInSource: false).login == "Make sure From is the Claude login you want to move sessions from.")
+        precondition(MovePrompt(sources: [home], destination: work, signedIn: nil, signedInSource: false, desktopOpen: false).login == "Make sure From is the Claude login you want to move sessions from.")
         moveDialogResponse = .alertFirstButtonReturn
+        desktopOpenFixture = true
         asked.move()
-        precondition(moveDialogs.count == 2 && asked.running && requests.count == 1)
+        precondition(moveDialogs.count == 2 && moveDialogs[1].desktopOpen)
+        precondition(requests.isEmpty && asked.awaitingQuit && !asked.running && !asked.canMutate && !asked.ready && asked.updatesBlocked)
+        precondition(asked.primaryTitle == "Stop waiting" && asked.displaySummary == "Quit Claude to start the move. Waiting for Claude to close.")
+        let chosen = asked.to, sources = asked.from
+        asked.selectTarget(Demo.accounts[3].id)
+        asked.toggle(Demo.accounts[0].id)
+        asked.reset()
+        asked.undo()
+        asked.quitCheck()
+        precondition(requests.isEmpty && asked.awaitingQuit && asked.to == chosen && asked.from == sources)
+        asked.primary()
+        precondition(requests.isEmpty && !asked.awaitingQuit && asked.ready && asked.primaryTitle == "Move" && asked.displaySummary == "Move cancelled. Nothing was moved.")
+        desktopOpenFixture = false
+        asked.quitCheck()
+        precondition(requests.isEmpty && !asked.running)
+        desktopOpenFixture = true
+        asked.move()
+        precondition(requests.isEmpty && asked.awaitingQuit)
+        desktopOpenFixture = false
+        asked.quitCheck()
+        precondition(moveDialogs.count == 3 && !asked.awaitingQuit && asked.running && requests.count == 1)
         precondition(requests[0].0 == ["--from", "work acme", "--from", "work work-personal", "--from", "work2 northwind", "--to", "home home-personal", "--json"])
 
         var folder = Demo.accounts[3]

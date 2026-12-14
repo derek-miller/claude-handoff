@@ -24,11 +24,12 @@ The app is signed with a Developer ID and notarized by Apple.
 2. Under **From**, tick the accounts whose sessions you want. Accounts with nothing to move show a grey *no sessions* tag.
 3. Under **To**, pick the account you want them in, then click **Move**.
 4. Check the confirmation: it names the logins you are moving from and to, and says which one Claude is signed in to.
-5. Sign Claude Desktop into the **To** account. The sessions are in the sidebar.
+5. Quit Claude if it is open. The move waits until Claude has closed, then starts on its own.
+6. Sign Claude Desktop into the **To** account. The sessions are in the sidebar.
 
 Moves stay on your Mac. Tick **Also archive old copies on claude.ai** to archive the old accounts' Remote Control copies as well. Claude has to be signed in to each old account for that, so the move can wait for a sign-in.
 
-If a session is open in Desktop, the panel asks before restarting Claude, or you can move everything else and leave that one for later. **Undo last move** puts everything back.
+The CLI can move while Desktop is running. If a session is open there, it asks before restarting Claude, or you can move everything else and leave that one for later; the panel finishes such a move the same way. **Undo last move** puts everything back.
 
 Desktop sometimes leaves empty folders behind when you switch logins, which show up as duplicate accounts. They pair an account with an organization that belongs to another account, a pair Desktop never opens, so a session moved into one would show in no sidebar. Under **To** such a folder is tagged *not a login* and can't be picked, and the CLI refuses it as `--to`. **Clean up empty folders** sets them aside, and the ⓧ on an empty account removes just that one.
 
@@ -47,6 +48,7 @@ ln -s "/Applications/Claude Handoff.app/Contents/MacOS/claude-handoff" /usr/loca
 | `claude-handoff --dry-run` | show the plan and write nothing |
 | `claude-handoff undo` | restore the last move |
 | `claude-handoff accounts` | list accounts and their sessions (`--json` for scripts) |
+| `claude-handoff desktop` | say whether Claude Desktop is running (`--json` for scripts) |
 | `claude-handoff tidy` | set aside empty folders Desktop left behind (`--pair <account>/<org>` for one) |
 | `claude-handoff --cloud` | also archive the source account's Remote Control copies once the local move checks out |
 

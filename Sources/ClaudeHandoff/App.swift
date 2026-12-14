@@ -217,20 +217,26 @@ struct MovePrompt {
     let destination: String
     let signedIn: String?
     let signedInSource: Bool
+    let desktopOpen: Bool
     var title: String { "Move sessions to \(destination)?" }
+    var confirm: String { desktopOpen ? "Wait for Claude to quit" : "Move" }
     var login: String {
         guard let signedIn else { return "Make sure From is the Claude login you want to move sessions from." }
         if signedInSource { return "Claude is signed in to \(signedIn), a login you are moving sessions from." }
         return "Make sure From is the Claude login you want to move sessions from. Claude is signed in to \(signedIn), which is not one of them."
     }
-    var body: String { "From: \(sources.joined(separator: ", "))\nTo: \(destination)\n\n\(login)\n\nAfterwards, sign Claude in to \(destination) to see them." }
+    var body: String {
+        "From: \(sources.joined(separator: ", "))\nTo: \(destination)\n\n\(login)\n\n"
+            + (desktopOpen ? "Claude must be closed before the move. Quit Claude, and Claude Handoff will wait until it has closed and then move the sessions. " : "")
+            + "Afterwards, sign Claude in to \(destination) to see them."
+    }
     func alert() -> NSAlert {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.icon = NSImage(named: NSImage.cautionName)
         alert.messageText = title
         alert.informativeText = body
-        alert.addButton(withTitle: "Move")
+        alert.addButton(withTitle: confirm)
         alert.addButton(withTitle: "Cancel")
         return alert
     }
@@ -351,6 +357,9 @@ final class Model: ObservableObject {
     @Published var running = false
     @Published private(set) var sweeping = false
     @Published private(set) var sourceActivity: Event?
+    @Published private(set) var awaitingQuit = false
+    private var afterQuit: (() -> Void)?
+    private var quitWaiter: AnyCancellable?
     private var queued: (() -> Void)?
     private var followUp: (() -> Void)?
     private var left: [(String, String)] = []
@@ -452,7 +461,7 @@ final class Model: ObservableObject {
     }
     var activePendingAccount: Account? { pendingAccounts.first { $0.active == true } }
     var recoveryProblem: RecoveryProblem? { accounts.compactMap(\.recoveryProblem).first }
-    var canMutate: Bool { !running && !tidying && !updating && recoveryProblem == nil && !recoveryBlocked }
+    var canMutate: Bool { !running && !awaitingQuit && !tidying && !updating && recoveryProblem == nil && !recoveryBlocked }
     var leftoverCount: Int { accounts.filter { $0.leftover == true }.count }
     var undoPending: Bool { pendingAccounts.contains { $0.pending == "undo" } }
     var directActions: Bool { screen == .blocked }
@@ -466,7 +475,7 @@ final class Model: ObservableObject {
     }
     // Sparkle replaces and relaunches the app, so only offer it when no operation is in flight.
     private var canUpdate: Bool { !snapshot && canMutate && pendingAccounts.isEmpty && !directActions && Updates.shared.available }
-    var updatesBlocked: Bool { running || sweeping || !pendingAccounts.isEmpty }
+    var updatesBlocked: Bool { running || awaitingQuit || sweeping || !pendingAccounts.isEmpty }
 
     func update() {
         guard canUpdate else { return }
@@ -533,6 +542,7 @@ final class Model: ObservableObject {
     }
     private func oldCopies(_ account: Account) -> String { account.pendingCount.map { quantity($0, "old copy", "old copies") } ?? "Old copies" }
     var primaryTitle: String? {
+        if awaitingQuit { return "Stop waiting" }
         guard canMutate else { return nil }
         if stopped && !operationArgs.isEmpty && continuationArgs.isEmpty { return nil }
         if reviewRestart && !operationArgs.isEmpty { return restartReviewTitle }
@@ -544,6 +554,7 @@ final class Model: ObservableObject {
         return ready ? "Move" : nil
     }
     func primary() {
+        if awaitingQuit { return stopWaiting() }
         if stopped && !operationArgs.isEmpty && continuationArgs.isEmpty { return }
         if reviewRestart || retryable { guard canMutate, !continuationArgs.isEmpty else { return }; start(continuationArgs) }
         else if !movable { finishPending() }
@@ -648,7 +659,7 @@ final class Model: ObservableObject {
     func canTarget(_ account: Account) -> Bool { account.foreign != true }
 
     func toggle(_ id: String) {
-        guard !running, let account = accounts.first(where: { $0.id == id }), canSource(account) else { return }
+        guard !running, !awaitingQuit, let account = accounts.first(where: { $0.id == id }), canSource(account) else { return }
         if selectionComplete { excluded = Set(accounts.map(\.id)) }
         clearResult()
         if from.contains(id) { excluded.insert(id) } else { excluded.remove(id) }
@@ -656,7 +667,7 @@ final class Model: ObservableObject {
     }
 
     func selectTarget(_ id: String) {
-        guard !running, accounts.first(where: { $0.id == id }).map(canTarget) != false else { return }
+        guard !running, !awaitingQuit, accounts.first(where: { $0.id == id }).map(canTarget) != false else { return }
         if from.isEmpty { excluded = [] }
         clearResult()
         if let old = to, old != id, let vacated = lanes.first(where: { $0.value == old })?.key, let taken = lanes.first(where: { $0.value == id })?.key {
@@ -669,7 +680,7 @@ final class Model: ObservableObject {
     }
 
     func reset() {
-        guard !running, !updating, movable else { return }
+        guard !running, !awaitingQuit, !updating, movable else { return }
         dismiss()
         clearResult()
         completion = nil
@@ -775,10 +786,42 @@ final class Model: ObservableObject {
             if !checks.isEmpty { self.followUp = { [weak self] in self?.left = kept; self?.start(args) } }
             self.start(checks.isEmpty ? args : self.leave(checks))
         }
-        let sources = accounts.filter { from.contains($0.id) }
+        let sources = accounts.filter { from.contains($0.id) }, open = desktopOpen()
         let prompt = MovePrompt(sources: sources.map(\.label), destination: target.label, signedIn: accounts.first(where: { $0.active == true })?.label,
-                                signedInSource: sources.contains { $0.active == true })
-        if moveResponse(prompt) == .alertFirstButtonReturn { go() }
+                                signedInSource: sources.contains { $0.active == true }, desktopOpen: open)
+        guard moveResponse(prompt) == .alertFirstButtonReturn else { return }
+        if open { waitForQuit(go) } else { go() }
+    }
+
+    // A move that starts with Claude closed finds no session open in Desktop, so it never needs the restart.
+    private func waitForQuit(_ action: @escaping () -> Void) {
+        afterQuit = action
+        awaitingQuit = true
+        completion = nil
+        note = "Quit Claude to start the move. Waiting for Claude to close."
+        symbol = "hourglass"
+        quitWaiter = Timer.publish(every: 2, on: .main, in: .common).autoconnect().sink { [weak self] _ in self?.quitCheck() }
+    }
+
+    func quitCheck() {
+        guard awaitingQuit, !desktopOpen() else { return }
+        let action = afterQuit
+        endWaiting()
+        note = ""
+        action?()
+    }
+
+    func stopWaiting() {
+        guard awaitingQuit else { return }
+        endWaiting()
+        note = "Move cancelled. Nothing was moved."
+    }
+
+    private func endWaiting() {
+        quitWaiter = nil
+        afterQuit = nil
+        awaitingQuit = false
+        symbol = "arrow.left.arrow.right"
     }
 
     func undo() {
@@ -1104,6 +1147,12 @@ final class Model: ObservableObject {
         let alert = prompt.alert()
         NSApp.activate(ignoringOtherApps: true)
         return alert.runModal()
+    }
+
+    // The engine decides what counts as Claude running; a check that fails reads as closed and the engine holds any open session.
+    private func desktopOpen() -> Bool {
+        guard let config, let text = Model.capture(config.engine, ["desktop", "--json"]) else { return false }
+        return text.contains("\"running\":true")
     }
 
     private func restartResponse(_ prompt: RestartPrompt) -> (NSApplication.ModalResponse, Bool) {

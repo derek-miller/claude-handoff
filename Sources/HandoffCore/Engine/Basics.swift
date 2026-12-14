@@ -12,6 +12,7 @@ claude-handoff   move Claude Code history between accounts
   claude-handoff finish      recover interrupted transfers, finish held records or active-source cloud work
   claude-handoff keep-local  cancel held work and cloud checks, keep completed moves
   claude-handoff accounts    list accounts
+  claude-handoff desktop     say whether Claude Desktop is running
   claude-handoff restart     plan an explicit Desktop restart
   claude-handoff sweep       verify placed metadata and retry the active pending source
   claude-handoff tidy        set aside empty folders Desktop left for mismatched account/org pairs,

@@ -196,6 +196,19 @@ extension Engine {
             noMatch(result.stdout, "undefined cloud checks")
         }
 
+        @Test("desktop reports whether the Claude Desktop executable is running")
+        func desktopRunning() throws {
+            let h = try home()
+            let desktop = Value.spread(desktopFixture()[0], ["started": "Fri Sep 4 18:00:00 2026"])
+            let running = { processSetup(list: "\(desktop["pid"]) 1 \(desktop["started"]) \(desktop["executable"])", commands: "\(desktop["pid"]) 1 \(desktop["started"]) Claude") }
+            let other = { processSetup(list: "77 1 \(desktop["started"]) /Applications/Other.app/Contents/MacOS/Claude", commands: "77 1 \(desktop["started"]) Claude") }
+            eq(try CLI.last(cli(h.root, ["desktop", "--json"], setup: running).stdout)["running"], true)
+            eq(try CLI.last(cli(h.root, ["desktop", "--json"], setup: other).stdout)["running"], false)
+            eq(try CLI.last(cli(h.root, ["desktop", "--json"]) { processSetup(list: "", commands: "") }.stdout)["running"], false)
+            eq(cli(h.root, ["desktop"], setup: running).stdout, "Claude Desktop is running\n")
+            eq(cli(h.root, ["desktop", "--dry-run"], setup: running).code, 1)
+        }
+
         @Test("picker reducer")
         func pickerReducer() throws {
             var s: Value = ["cursor": 0, "chosen": .newSet(), "size": 3, "multi": true]

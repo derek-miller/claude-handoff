@@ -24,6 +24,7 @@ import AppKit
 @MainActor var restartDialogResponse: (NSApplication.ModalResponse, Bool) = (.alertThirdButtonReturn, false)
 @MainActor var moveDialogs: [MovePrompt] = []
 @MainActor var moveDialogResponse = NSApplication.ModalResponse.alertFirstButtonReturn
+@MainActor var desktopOpenFixture = false
 @MainActor var notices: [String] = []
 @MainActor var launches: [(Process, (Int32, String) -> Void)] = []
 extension Model {

@@ -50,7 +50,7 @@ func parse(_ argv: [String]) throws -> CLIArgs {
     let incompatible = fromCount > 0 || args.to.truthy || args.dry.truthy || args.cloud.truthy || args.remove.truthy || args.snapshot.truthy
     let cmd = args.cmd.asString
     if args.pair.truthy && cmd != "tidy" { throw EngineError("--pair goes with tidy") }
-    if ["accounts", "keep-local", "sweep", "tidy"].contains(cmd) && (incompatible || args.restartApproved.truthy || args.moveOnly.truthy) { throw EngineError("\(args.cmd) accepts only --json") }
+    if ["accounts", "desktop", "keep-local", "sweep", "tidy"].contains(cmd) && (incompatible || args.restartApproved.truthy || args.moveOnly.truthy) { throw EngineError("\(args.cmd) accepts only --json") }
     if ["finish", "undo"].contains(cmd) && (incompatible || cmd == "undo" && args.moveOnly.truthy) { throw EngineError("\(args.cmd) accepts only --json and --restart-approved") }
     if !args.restartApproved.nullish && !hex64(args.restartApproved) { throw EngineError("restart approval token must be the one displayed by the engine") }
     if args.moveOnly.truthy && (args.restartApproved.truthy || args.dry.truthy || (args.cmd.truthy && cmd != "finish")) { throw EngineError("--move-only applies only to a move or held continuation") }
@@ -160,6 +160,10 @@ public func main(_ argv: [String]) throws {
     if args.cmd === "menubar" {
         let out = try locked(paths, Value { _ in try menubar(paths, args.remove, args.snapshot) })
         return write("\(out)\n")
+    }
+    if args.cmd === "desktop" {
+        let running = try appProcess(paths).truthy
+        return args.json.truthy ? emit(["running": Value(running)]) : write(running ? "Claude Desktop is running\n" : "Claude Desktop is not running\n")
     }
     if args.cmd === "tidy" {
         let result = TidyResult(try locked(paths, Value { _ in try tidy(paths, args.pair) }))
