@@ -261,6 +261,32 @@ extension Engine {
             #expect(exists(path.join(h.paths["records"].str, guest, team)))
         }
 
+        @Test("a settled Desktop sign-in shows who owns a personal org when no login file or profile does")
+        func signInOwnsPersonalOrg() throws {
+            let h = try home(), f = try identityFixture(h)
+            let (old, new, oldOrg, newOrg) = (id(960), id(961), id(970), id(971))
+            try writeText(h.paths["desktop"].str, "{}")
+            for (account, org) in [(old, oldOrg), (old, newOrg), (new, newOrg)] { try mkdirp(path.join(h.paths["records"].str, account, org)) }
+            try mkdirp(h.paths["state"])
+            try writeJSON(h.paths["labels"].str, ["emails": [:], "orgs": [oldOrg: "Personal", newOrg: "Personal"], "accounts": [:], "removed": [:]])
+            func foreign() throws -> [String] {
+                try accounts(h.paths, f.processes).elements.filter { $0["foreign"].truthy }.map { "\($0["account"])/\($0["org"])" }.sorted()
+            }
+            // Mid-switch, Desktop has just signed the old account in under the new login's org.
+            let now = (dateNow() - f.started) / 1000 - 5
+            try f.write(f.`init`(0, old, oldOrg) + f.`init`(now, old, newOrg))
+            deq(Value.strings(try foreign()), [])
+            try f.write(f.`init`(0, old, oldOrg) + f.`init`(1, old, newOrg) + f.`init`(2, new, newOrg))
+            deq(Value.strings(try foreign()), Value.strings(["\(old)/\(newOrg)"]))
+            // Signed back in to the old account, the new login's folder is still known to be its own.
+            try f.write(f.`init`(0, new, newOrg) + f.`init`(1, old, oldOrg))
+            deq(Value.strings(try foreign()), Value.strings(["\(old)/\(newOrg)"]))
+            // The signed-in login is never foreign, even when a remembered membership list is out of date.
+            let labels = try readJSON(h.paths["labels"].str)
+            try writeJSON(h.paths["labels"].str, .spread(labels, ["members": [old: [Value(newOrg)]]]))
+            #expect(!(try foreign()).contains("\(old)/\(oldOrg)"))
+        }
+
         @Test("a move refuses an account folder under an organization that belongs to another account")
         func foreignDestination() throws {
             let h = try home()

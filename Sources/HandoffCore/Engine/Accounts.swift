@@ -884,6 +884,16 @@ func setRemoved(_ paths: DataLayout, _ key: String, _ isRemoved: Bool) {
     saveLabels(paths, labels)
 }
 
+// Remembers whose personal org the signed-in login uses, for after Desktop signs in to another account.
+func setOwner(_ paths: DataLayout, _ login: Identity) {
+    let labels = (try? readJson(Value(paths.labels))) ?? Value.newObject()
+    guard labels.isObjectLike, !labels.isArray else { return }
+    let owners = Value.spread(LoginLabels(labels).owners)
+    owners[login.orgId.description] = login.accountId
+    labels["owners"] = owners
+    saveLabels(paths, labels)
+}
+
 // MARK: - Presentation
 
 func ago(_ ms: Value = .undefined) throws -> Value {
@@ -1261,6 +1271,14 @@ func accounts(_ paths: DataLayout, _ processes: Value = .undefined) throws -> Va
     let found = LoginLabels(try logins(paths))
     let emails = found.emails, orgs = found.orgs, pairs = found.pairs
     let cur = try signedIn(paths, processes), login = Identity(cur)
+    // For under a second during a switch, Desktop signs the old account in under the new login's org.
+    if login.isKnown && dateNow() - dateParse(cur["at"].description) >= 60_000 {
+        found.named["\(login.accountId)/\(login.orgId)"] = true
+        if orgs.get(login.orgId) === "Personal" && found.owners[login.orgId.description] !== login.accountId {
+            found.owners[login.orgId.description] = login.accountId
+            setOwner(paths, login)
+        }
+    }
     var out: [Account] = []
     let stored = try records(Value(paths.records))
     let known: [Value] = pairs.asMap!.values.filter { pair in !stored.elements.contains { AccountPair($0).same(AccountPair(pair)) } }.map { pair in
