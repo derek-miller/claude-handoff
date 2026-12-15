@@ -36,6 +36,7 @@ struct Account: Decodable, Identifiable {
     var pendingCancel: String? = nil
     var kept: Bool? = nil
     var leftover: Bool? = nil
+    var foreign: Bool? = nil
     var id: String { account + "/" + org }
     var selector: String { account + " " + org }
     var name: String { email ?? String(account.prefix(8)) }
@@ -207,6 +208,30 @@ struct RestartPrompt {
         alert.addButton(withTitle: "Cancel")
         alert.showsSuppressionButton = true
         alert.suppressionButton?.title = "Don't ask again"
+        return alert
+    }
+}
+
+struct MovePrompt {
+    let sources: [String]
+    let destination: String
+    let signedIn: String?
+    let signedInSource: Bool
+    var title: String { "Move sessions to \(destination)?" }
+    var login: String {
+        guard let signedIn else { return "Make sure From is the Claude login you want to move sessions from." }
+        if signedInSource { return "Claude is signed in to \(signedIn), a login you are moving sessions from." }
+        return "Make sure From is the Claude login you want to move sessions from. Claude is signed in to \(signedIn), which is not one of them."
+    }
+    var body: String { "From: \(sources.joined(separator: ", "))\nTo: \(destination)\n\n\(login)\n\nAfterwards, sign Claude in to \(destination) to see them." }
+    func alert() -> NSAlert {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.icon = NSImage(named: NSImage.cautionName)
+        alert.messageText = title
+        alert.informativeText = body
+        alert.addButton(withTitle: "Move")
+        alert.addButton(withTitle: "Cancel")
         return alert
     }
 }
@@ -620,6 +645,7 @@ final class Model: ObservableObject {
     }
 
     func canSource(_ account: Account) -> Bool { account.id != to && holdsWork(account) }
+    func canTarget(_ account: Account) -> Bool { account.foreign != true }
 
     func toggle(_ id: String) {
         guard !running, let account = accounts.first(where: { $0.id == id }), canSource(account) else { return }
@@ -630,7 +656,7 @@ final class Model: ObservableObject {
     }
 
     func selectTarget(_ id: String) {
-        guard !running else { return }
+        guard !running, accounts.first(where: { $0.id == id }).map(canTarget) != false else { return }
         if from.isEmpty { excluded = [] }
         clearResult()
         if let old = to, old != id, let vacated = lanes.first(where: { $0.value == old })?.key, let taken = lanes.first(where: { $0.value == id })?.key {
@@ -660,7 +686,7 @@ final class Model: ObservableObject {
     }
 
     private func settle() {
-        if let selected = to, !accounts.contains(where: { $0.id == selected }) {
+        if let selected = to, accounts.first(where: { $0.id == selected }).map({ canTarget($0) || !movable }) != true {
             to = nil
             targetChosen = false
         }
@@ -670,7 +696,7 @@ final class Model: ObservableObject {
             to = destination
         } else if !targetChosen {
             let recent = accounts.filter(listed).sorted { ($0.activeAt ?? 0) > ($1.activeAt ?? 0) }
-            to = accounts.first(where: { $0.active == true }).flatMap { current in recent.first { $0.id != current.id }?.id }
+            to = accounts.first(where: { $0.active == true }).flatMap { current in recent.first { $0.id != current.id && canTarget($0) }?.id }
         }
         let ids = accounts.map(\.id)
         var next = lanes.filter { ids.contains($0.key) && ids.contains($0.value) }
@@ -742,10 +768,17 @@ final class Model: ObservableObject {
         guard ready, let target = accounts.first(where: { $0.id == to }) else { return }
         let args = accounts.filter { from.contains($0.id) }.flatMap { ["--from", $0.selector] } + ["--to", target.selector] + (cloudMoves ? ["--cloud"] : []) + ["--json"]
         let checks = leaveChecks, kept = pendingAccounts.map { ("kept", "\(oldCopies($0)) left unarchived in \($0.label)") }
-        dismiss()
-        left = []
-        if !checks.isEmpty { followUp = { [weak self] in self?.left = kept; self?.start(args) } }
-        start(checks.isEmpty ? args : leave(checks))
+        let go = { [weak self] in
+            guard let self else { return }
+            self.dismiss()
+            self.left = []
+            if !checks.isEmpty { self.followUp = { [weak self] in self?.left = kept; self?.start(args) } }
+            self.start(checks.isEmpty ? args : self.leave(checks))
+        }
+        let sources = accounts.filter { from.contains($0.id) }
+        let prompt = MovePrompt(sources: sources.map(\.label), destination: target.label, signedIn: accounts.first(where: { $0.active == true })?.label,
+                                signedInSource: sources.contains { $0.active == true })
+        if moveResponse(prompt) == .alertFirstButtonReturn { go() }
     }
 
     func undo() {
@@ -941,6 +974,7 @@ final class Model: ObservableObject {
         case "RESTART_EXTERNAL_WORKER": return "an external Claude session is still running"
         case "LOCAL_VERIFICATION_FAILED": return "the moved history needs verification"
         case "MOVE_BLOCKED": return "the remaining sessions could not be moved"
+        case "FOREIGN_TARGET": return "that destination is not a login Claude opens"
         default: return "the operation did not complete"
         }
     }
@@ -1064,6 +1098,12 @@ final class Model: ObservableObject {
         } else {
             cancelRestart(plan)
         }
+    }
+
+    private func moveResponse(_ prompt: MovePrompt) -> NSApplication.ModalResponse {
+        let alert = prompt.alert()
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal()
     }
 
     private func restartResponse(_ prompt: RestartPrompt) -> (NSApplication.ModalResponse, Bool) {
@@ -1392,7 +1432,7 @@ struct Row: View {
     var onRemove: (() -> Void)? = nil
     var removing = false
     let action: () -> Void
-    var tagLabels: [String] { [account.active == true ? "active" : nil, radio ? nil : tag].compactMap { $0 } }
+    var tagLabels: [String] { [account.active == true ? "active" : nil, radio ? (account.foreign == true ? "not a login" : nil) : tag].compactMap { $0 } }
 
     var body: some View {
         Button(action: action) {
@@ -1404,7 +1444,7 @@ struct Row: View {
                     Text(account.name).font(.system(size: 13, weight: selected ? .semibold : .medium)).lineLimit(1).truncationMode(.middle)
                     HStack(spacing: 6) {
                         Text(account.plan).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-                        ForEach(tagLabels, id: \.self) { text in Tag(text: text, color: text == "active" ? .green : text == "no sessions" ? .gray : .orange) }
+                        ForEach(tagLabels, id: \.self) { text in Tag(text: text, color: text == "active" ? .green : ["no sessions", "not a login"].contains(text) ? .gray : .orange) }
                     }
                 }
                 Spacer(minLength: 0)
@@ -1680,7 +1720,8 @@ struct Panel: View {
             Spacer(minLength: Panel.gap)
             column("To") {
                 ForEach(model.visibleAccounts) { account in
-                    Row(account: account, radio: true, selected: model.to == account.id, muted: false) { model.selectTarget(account.id) }
+                    Row(account: account, radio: true, selected: model.to == account.id, muted: !model.canTarget(account)) { model.selectTarget(account.id) }
+                        .help(model.canTarget(account) ? "" : "This organization belongs to another account. Claude only left a folder here while switching logins, so sessions cannot move to it.")
                 }
             }
             .frame(width: width, alignment: .leading)

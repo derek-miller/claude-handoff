@@ -731,14 +731,20 @@ func orgLabel(_ o: Value = .undefined) throws -> Value {
 func desktopProfiles(_ dir: Value = .undefined) throws -> Value {
     let emails = Value.newMap()
     let orgs = Value.newMap()
+    let members = Value.newObject(), owners = Value.newObject()
     func visit(_ v: Value, _ depth: Int = 0) throws {
         if !v.truthy || !v.isObjectLike || depth > 12 { return }
         let profile = ClaudeProfile(v)
         if UUID.test((profile.uuid ?? "").description) && profile.emailAddress.isString && profile.memberships.isArray {
             emails.put(profile.uuid, profile.emailAddress)
+            var joined: [Value] = []
             for m in profile.memberships.elements.map(ClaudeMembership.init) where UUID.test((m.organization.uuid ?? "").description) && m.organization.name.truthy {
-                orgs.put(m.organization.uuid, try orgLabel(m.organization.raw))
+                let label = try orgLabel(m.organization.raw)
+                orgs.put(m.organization.uuid, label)
+                joined.append(m.organization.uuid)
+                if label === "Personal" { owners[m.organization.uuid.description] = profile.uuid }
             }
+            members[profile.uuid.description] = Value(joined)
             return
         }
         // Array holes come back from readV8 as undefined, which visit ignores.
@@ -754,7 +760,7 @@ func desktopProfiles(_ dir: Value = .undefined) throws -> Value {
         guard let blob = try? readFileData(file) else { continue }
         do { try visit(try idbValue(blob)) } catch {}
     }
-    return ["emails": emails, "orgs": orgs]
+    return ["emails": emails, "orgs": orgs, "members": members, "owners": owners]
 }
 
 func logins(_ paths: DataLayout) throws -> Value {
@@ -763,16 +769,20 @@ func logins(_ paths: DataLayout) throws -> Value {
     let pairs = Value.newMap()
     // Pairs a login file or a move named, as opposed to the empty folders Desktop leaves while switching logins.
     let real = Value.newMap()
+    let named = Value.newObject(), owners = Value.newObject()
     func take(_ file: String) throws {
         let a = OAuthAccount(try member((try? readJson(Value(file))) ?? Value.newObject(), "oauthAccount"))
         if a.accountUuid.truthy && a.emailAddress.truthy { emails.put(a.accountUuid, a.emailAddress) }
         if a.organizationUuid.truthy && a.organizationName.truthy {
             let type = a.organizationType
-            orgs.put(a.organizationUuid, type.truthy && !re("team|enterprise").test(type.description) ? "Personal" : a.organizationName)
+            let label: Value = type.truthy && !re("team|enterprise").test(type.description) ? "Personal" : a.organizationName
+            orgs.put(a.organizationUuid, label)
+            if label === "Personal" && UUID.test((a.accountUuid ?? "").description) { owners[a.organizationUuid.description] = a.accountUuid }
         }
         if UUID.test((a.accountUuid ?? "").description) && UUID.test((a.organizationUuid ?? "").description) {
             pairs.put(Value("\(a.accountUuid)/\(a.organizationUuid)"), ["account": a.accountUuid, "org": a.organizationUuid])
             real.put(Value("\(a.accountUuid)/\(a.organizationUuid)"), true)
+            named["\(a.accountUuid)/\(a.organizationUuid)"] = true
         }
     }
     let home = paths.home
@@ -795,9 +805,12 @@ func logins(_ paths: DataLayout) throws -> Value {
         "orgs": Value.spread(rememberedOrgs, entries(orgs), entries(seen.orgs)),
         "accounts": Value.spread(rememberedAccounts),
         "removed": Value.spread(removed),
+        "members": Value.spread(LoginLabels(remembered).members, seen.members),
+        "owners": Value.spread(LoginLabels(remembered).owners, owners, seen.owners),
     ])
     let previous: Value = ["emails": rememberedEmails ?? Value.newObject(), "orgs": rememberedOrgs ?? Value.newObject(),
-                           "accounts": rememberedAccounts ?? Value.newObject(), "removed": removed ?? Value.newObject()]
+                           "accounts": rememberedAccounts ?? Value.newObject(), "removed": removed ?? Value.newObject(),
+                           "members": LoginLabels(remembered).members ?? Value.newObject(), "owners": LoginLabels(remembered).owners ?? Value.newObject()]
     // An account stays listed after cleanups take its folders, receipts and login files.
     for key in saved.accounts.ownKeys {
         let parts = key.components(separatedBy: "/")
@@ -848,7 +861,7 @@ func logins(_ paths: DataLayout) throws -> Value {
     let keptAccounts = saved.accounts.asObject!
     for key in real.asMap!.keys where !keptAccounts.has(key.description) { keptAccounts[key.description] = true }
     if JSON.text(saved.raw) != JSON.text(previous) { saveLabels(paths, saved.raw) }
-    return ["emails": emails, "orgs": orgs, "pairs": pairs, "removed": saved.removed]
+    return ["emails": emails, "orgs": orgs, "pairs": pairs, "removed": saved.removed, "named": named, "members": saved.members, "owners": saved.owners]
 }
 
 func saveLabels(_ paths: DataLayout, _ labels: Value) {
@@ -868,6 +881,16 @@ func setRemoved(_ paths: DataLayout, _ key: String, _ isRemoved: Bool) {
     if isRemoved == removed.asObject!.has(key) { return }
     if isRemoved { removed[key] = true } else { removed.removeKey(key) }
     labels["removed"] = removed
+    saveLabels(paths, labels)
+}
+
+// Remembers whose personal org the signed-in login uses, for after Desktop signs in to another account.
+func setOwner(_ paths: DataLayout, _ login: Identity) {
+    let labels = (try? readJson(Value(paths.labels))) ?? Value.newObject()
+    guard labels.isObjectLike, !labels.isArray else { return }
+    let owners = Value.spread(LoginLabels(labels).owners)
+    owners[login.orgId.description] = login.accountId
+    labels["owners"] = owners
     saveLabels(paths, labels)
 }
 
@@ -1248,6 +1271,14 @@ func accounts(_ paths: DataLayout, _ processes: Value = .undefined) throws -> Va
     let found = LoginLabels(try logins(paths))
     let emails = found.emails, orgs = found.orgs, pairs = found.pairs
     let cur = try signedIn(paths, processes), login = Identity(cur)
+    // For under a second during a switch, Desktop signs the old account in under the new login's org.
+    if login.isKnown && dateNow() - dateParse(cur["at"].description) >= 60_000 {
+        found.named["\(login.accountId)/\(login.orgId)"] = true
+        if orgs.get(login.orgId) === "Personal" && found.owners[login.orgId.description] !== login.accountId {
+            found.owners[login.orgId.description] = login.accountId
+            setOwner(paths, login)
+        }
+    }
     var out: [Account] = []
     let stored = try records(Value(paths.records))
     let known: [Value] = pairs.asMap!.values.filter { pair in !stored.elements.contains { AccountPair($0).same(AccountPair(pair)) } }.map { pair in
@@ -1285,7 +1316,7 @@ func accounts(_ paths: DataLayout, _ processes: Value = .undefined) throws -> Va
             "account": account, "org": org, "dir": dir, "email": email, "orgName": orgName, "sessions": sessionsValue, "allSessions": sessionsValue,
             "unreadable": unreadable.value, "taskFile": taskFile, "taskSessions": scheduled, "taskError": taskError, "activeAt": Value(activeAt),
             "focusedAt": Value(nanMax([0] + sessions.map(\.focusedAt))), "label": Value(label), "stats": Value(stats), "active": false,
-            "signedIn": try sameLogin(["account": account], cur), "identityState": login.state,
+            "signedIn": try sameLogin(["account": account], cur), "identityState": login.state, "foreign": Value(found.foreign(account, org)),
         ]))
     }
     // A removed account stays hidden while it holds nothing, though a login file still names it, until Desktop signs in to it.

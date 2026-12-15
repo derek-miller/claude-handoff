@@ -2,7 +2,39 @@ import AppKit
 
 enum StateChecks {
     @MainActor
+    static func moveConfirmation() {
+        let home = "you@home.com · Personal", work = "you@work.com · Acme Inc."
+        let asked = Model(demo: Demo.accounts)
+        asked.selectTarget(Demo.accounts[2].id)
+        moveDialogResponse = .alertSecondButtonReturn
+        asked.move()
+        precondition(requests.isEmpty && !asked.running && asked.ready && moveDialogs.count == 1)
+        let prompt = moveDialogs[0]
+        precondition(prompt.title == "Move sessions to \(home)?" && prompt.signedIn == work && prompt.signedInSource)
+        precondition(prompt.body == "From: \(work), you@work.com · Personal, you@work2.com · Northwind\nTo: \(home)\n\nClaude is signed in to \(work), a login you are moving sessions from.\n\nAfterwards, sign Claude in to \(home) to see them.")
+        let elsewhere = MovePrompt(sources: [home], destination: work, signedIn: work, signedInSource: false)
+        precondition(elsewhere.login == "Make sure From is the Claude login you want to move sessions from. Claude is signed in to \(work), which is not one of them.")
+        precondition(MovePrompt(sources: [home], destination: work, signedIn: nil, signedInSource: false).login == "Make sure From is the Claude login you want to move sessions from.")
+        moveDialogResponse = .alertFirstButtonReturn
+        asked.move()
+        precondition(moveDialogs.count == 2 && asked.running && requests.count == 1)
+        precondition(requests[0].0 == ["--from", "work acme", "--from", "work work-personal", "--from", "work2 northwind", "--to", "home home-personal", "--json"])
+
+        var folder = Demo.accounts[3]
+        folder.foreign = true
+        let guarded = Model(demo: Array(Demo.accounts.prefix(3)) + [folder])
+        precondition(!guarded.canTarget(folder) && guarded.canSource(folder) && guarded.to == Demo.accounts[1].id)
+        guarded.selectTarget(folder.id)
+        precondition(guarded.to == Demo.accounts[1].id)
+        precondition(Row(account: folder, radio: true, selected: false, muted: true, action: {}).tagLabels == ["not a login"])
+        precondition(Row(account: folder, radio: false, selected: false, muted: false, tag: "waiting", action: {}).tagLabels == ["waiting"])
+        requests = []
+        moveDialogs = []
+    }
+
+    @MainActor
     static func run() {
+        moveConfirmation()
         let captured = try! JSONSerialization.jsonObject(with: fixtureData("CAPTURED_RESTART_PROGRESS")) as! [[String: Any]]
         let replay = Model(demo: Demo.accounts)
         replay.begin()

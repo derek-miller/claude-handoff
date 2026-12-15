@@ -431,6 +431,7 @@ public func main(_ argv: [String]) throws {
                     "receipt": latest.file ?? .null,
                     "recoveryProblem": recoveryProblem,
                     "leftover": Value(extra.contains("\(row.accountId)/\(row.orgId)")),
+                    "foreign": row.raw["foreign"],
                 ]
                 rows.append(Value.spread(head, presentation, tail))
             }
@@ -443,6 +444,7 @@ public func main(_ argv: [String]) throws {
     if args.cmd.truthy { throw EngineError("unknown command \(args.cmd)") }
     var from: Value
     var to: Value
+    let isForeign = { (a: Value) in a["foreign"].truthy }
     if args.to.truthy {
         from = Value(try args.from.elements.map { sel in try find(all, sel) })
         to = try find(all, args.to)
@@ -450,7 +452,13 @@ public func main(_ argv: [String]) throws {
         if !process.stdinIsTTY() { throw EngineError("no terminal, pass --from and --to") }
         from = try pick("From", all, true)
         let fromNow = from
-        to = try pick("To", Value(all.elements.filter { a in !fromNow.includes(a) }), false)[0]
+        to = try pick("To", Value(all.elements.filter { a in !fromNow.includes(a) && !isForeign(a) }), false)[0]
+    }
+    if isForeign(to) {
+        let row = Account(to)
+        let logins = accountRows.filter { $0.accountId === row.accountId && !isForeign($0.raw) }.map(\.label)
+        throw EngineError("\(row.label) is not a login: that organization belongs to another account, and Claude Desktop only left a folder for the pair while switching logins. Sessions moved there would show in no sidebar."
+            + (logins.isEmpty ? "" : " Move to \(logins.joined(separator: " or ")) instead."), code: "FOREIGN_TARGET")
     }
     if Value.newSet(from.elements.map(Account.init).map { Value("\($0.accountId)/\($0.orgId)") }).length != from.length { throw EngineError("from accounts must be unique") }
     if from.includes(to) { throw EngineError("to must differ from from") }

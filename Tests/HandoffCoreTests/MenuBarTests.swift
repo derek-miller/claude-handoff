@@ -51,6 +51,13 @@ extension Engine {
                 }
 
                 """)
+            source = try replaceSpan(source, from: "    private func moveResponse(_ prompt: MovePrompt)", to: "    private func restartResponse(_ prompt: RestartPrompt)", with: """
+                    private func moveResponse(_ prompt: MovePrompt) -> NSApplication.ModalResponse {
+                        moveDialogs.append(prompt)
+                        return moveDialogResponse
+                    }
+
+                """)
             source = try replaceSpan(source, from: "    private func restartResponse(_ prompt: RestartPrompt)", to: "    private func cancelRestart", with: """
                     private func restartResponse(_ prompt: RestartPrompt) -> (NSApplication.ModalResponse, Bool) {
                         restartDialogs.append(prompt)

@@ -93,6 +93,21 @@ struct LoginLabels {
     // labels.json's "account/org" keys: every real login seen, and the ones removed from the list.
     var accounts: Value { raw["accounts"] }
     var removed: Value { raw["removed"] }
+    // The account/org pairs login files name, each account's orgs as Desktop's profile lists them, and the
+    // one account each personal org belongs to.
+    var named: Value { raw["named"] }
+    var members: Value { raw["members"] }
+    var owners: Value { raw["owners"] }
+
+    // Whether the org is known to be someone else's: Desktop leaves a folder for an incoming account under the
+    // previous login's org, and never opens that pair. Without evidence either way a pair is not foreign.
+    func foreign(_ account: Value, _ org: Value) -> Bool {
+        if named["\(account)/\(org)"].truthy { return false }
+        let joined = members[account.description]
+        if joined.isArray { return !joined.includes(org) }
+        let owner = owners[org.description]
+        return owner.isString && owner !== account
+    }
 }
 
 // The oauthAccount block of a Claude Code .claude.json.
