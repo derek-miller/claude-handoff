@@ -60,6 +60,35 @@ extension Engine.Inventory {
         }
     }
 
+    @Test("a fork whose parent record was deleted moves on its own")
+    func deletedParentDoesNotHoldForkBack() throws {
+        let h = try home(), gone = id(776), child = id(777)
+        try h.write(child, [entry("user", 1, nil, child), entry("assistant", 2, 1, child)])
+        try h.record("P", child, rehomeRecord(["forkedFromSessionId": Value("local_\(gone)")]))
+        let all = try accounts(h.paths), from = all.find { $0["account"].str == h.acct.P }, to = all.find { $0["account"].str == h.acct.T }
+        let inv = try inventory([from], to, h.paths)
+        deq(inv["blocked"], [])
+        let moved = try move(inv, to, h.paths)
+        eq(moved["ok"], true)
+        deq(moved["receipt"]["failed"], [])
+        eq(try readJSON(h.recordFile("T", child))["forkedFromSessionId"], Value("local_\(gone)"))
+        deq(try Self.names(h.dir("P")), [])
+    }
+
+    @Test("an unreadable parent in either account still holds its fork back", arguments: ["P", "T"])
+    func unreadableParentHoldsForkBack(holder: String) throws {
+        let h = try home(), parent = id(776), child = id(777)
+        try h.write(child, [entry("user", 1, nil, child), entry("assistant", 2, 1, child)])
+        try h.record("P", child, rehomeRecord(["forkedFromSessionId": Value("local_\(parent)")]))
+        try h.record(holder, parent)
+        try writeText(h.recordFile(holder, parent), "{broken")
+        let all = try accounts(h.paths), from = all.find { $0["account"].str == h.acct.P }, to = all.find { $0["account"].str == h.acct.T }
+        let inv = try inventory([from], to, h.paths)
+        deq(inv["move"], [])
+        deq(inv["blocked"].map { $0["error"] }, [Value(PARENT_MISSING)])
+        ok(exists(h.recordFile("P", child)))
+    }
+
     @Test("identical Desktop parent and fork histories are reported as overlapping versions")
     func identicalParentAndForkOverlap() throws {
         let h = try home(), child = id(777), base = branchEntries(2, SOURCE, 1)

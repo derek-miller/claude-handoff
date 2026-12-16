@@ -167,6 +167,16 @@ struct MoveSource: RecordHolder {
         get { raw["cloudTargetId"] }
         nonmutating set { raw["cloudTargetId"] = newValue }
     }
+    // A parent absent from both accounts does not hold its fork back; without a listing, assume it exists.
+    func parentId(in target: Account) -> Value {
+        let parent = desktopRecord.forkedFromSessionId
+        guard parent.truthy, !account.allSessions.nullish else { return parent }
+        let present = [account, target].contains { a in
+            a.allSessions.elements.contains { DesktopSession($0).record.sessionId === parent } ||
+                a.unreadable.contains { path.basename($0.description) == "\(parent).json" }
+        }
+        return present ? parent : .null
+    }
 }
 
 // A destination session that already holds history: its DesktopSession in `session`, its record id in `record`.
