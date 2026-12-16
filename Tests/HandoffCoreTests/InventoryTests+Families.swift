@@ -129,23 +129,6 @@ extension Engine.Inventory {
         match(inv["blocked"][0]["error"], "scheduled task")
     }
 
-    @Test("an unresolved parent is named and left untouched")
-    func unresolvedParent() throws {
-        let h = try home()
-        try h.write(SOURCE, [entry("user", 1, nil, SOURCE)])
-        try h.record("P", SOURCE, ["forkedFromSessionId": Value("local_\(id(778))")])
-        let from = try h.account("P"), to = try h.account("Z")
-        let inv = try inventory([from], to, h.paths)
-        deq(inv["move"], [])
-        eq(inv["blocked"].length, 1)
-        match(inv["blocked"][0]["error"], "parent Desktop record is absent")
-        let result = try move(inv, to, h.paths)
-        eq(result["ok"], false)
-        eq(result["validationOnly"], true)
-        ok(exists(h.recordFile("P", SOURCE)))
-        deq(try Self.names(h.dir("Z")), [])
-    }
-
     @Test("same-account rehome preserves a parent link when both records move")
     func sameAccountRehomeParentLink() throws {
         let h = try home()

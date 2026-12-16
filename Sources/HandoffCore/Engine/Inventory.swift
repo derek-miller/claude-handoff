@@ -278,7 +278,7 @@ func rehomeReason(_ source: Value = .undefined, _ to: Value = .undefined, _ targ
 func localPlan(_ pending: Value = .undefined, _ to: Value = .undefined) throws -> Value {
     let pendingRows = pending.elements, dest = Account(to)
     func recordId(_ row: Value) -> Value { MoveSource(row).desktopRecord.sessionId }
-    func parentId(_ row: Value) -> Value { MoveSource(row).desktopRecord.forkedFromSessionId }
+    func parentId(_ row: Value) -> Value { MoveSource(row).parentId(in: dest) }
     let targetIds = ValueSet(dest.sessions.map { $0.raw["id"] }.filter { $0.truthy })
     let targetNames = ValueSet(dest.sessions.map { Value(path.basename($0.file)) } + dest.unreadable.map { Value(path.basename($0.description)) })
     let reasons = ValueMap()

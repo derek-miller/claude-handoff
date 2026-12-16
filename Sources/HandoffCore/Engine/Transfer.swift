@@ -357,8 +357,8 @@ func transferRecords(_ inv: MovePlan, _ to: Value = .undefined, _ paths: DataLay
             receipt.pending = ["strategy": "rehome", "id": s.id, "title": s.title, "targetId": targetId, "made": .strings(made), "recordSha": .null, "creationRequired": true]
             try journal["save"].call()
             do {
-                let record = DesktopRecord(s.record)
-                if record.forkedFromSessionId.truthy && !landedRecordIds.has(record.forkedFromSessionId) { throw EngineError("parent Desktop record did not move") }
+                let parent = s.parentId(in: Account(to))
+                if parent.truthy && !landedRecordIds.has(parent) { throw EngineError("parent Desktop record did not move") }
                 let row = try rehomeOne(s.raw, to, Value { args in
                     let patch = args.count > 0 ? args[0] : .undefined, durable = args.count > 1 ? args[1] : .undefined
                     Value.assign(receipt.pending, patch)
