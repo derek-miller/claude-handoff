@@ -167,7 +167,7 @@ struct MoveSource: RecordHolder {
         get { raw["cloudTargetId"] }
         nonmutating set { raw["cloudTargetId"] = newValue }
     }
-    // A parent deleted from both accounts no longer holds its fork back; without a listing, assume it exists.
+    // A parent absent from both accounts does not hold its fork back; without a listing, assume it exists.
     func parentId(in target: Account) -> Value {
         let parent = desktopRecord.forkedFromSessionId
         guard parent.truthy, !account.allSessions.nullish else { return parent }
