@@ -993,6 +993,11 @@ func canShareRecord(_ a: Value = .undefined, _ b: Value = .undefined, _ required
 func included(_ a: Value = .undefined, _ b: Value = .undefined) throws -> Value {
     let shared = try canShareRecord(a, b)
     if !shared.truthy { return shared }
+    // Two records of one session over the same transcript file hold the same history. Comparing the two scans of that file
+    // would fail whenever a running session wrote to it between them.
+    let (first, second) = (MoveSource(a), MoveSource(b))
+    if !first.isSole && !second.isSole && first.transcript.truthy && first.transcript === second.transcript
+        && first.desktopRecord.sessionId.truthy && first.desktopRecord.sessionId === second.desktopRecord.sessionId { return true }
     let history = try historyIncluded(a, b)
     if !history.truthy { return history }
     return try carries(a, b)

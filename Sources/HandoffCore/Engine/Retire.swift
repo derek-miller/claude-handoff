@@ -142,7 +142,7 @@ func retire(_ inv: MovePlan, _ to: Value = .undefined, _ receipt: Receipt, _ pat
         if !carrierChecks.has(item.by) {
             let valid: Value
             if PlacedSession(carrier).targetId.truthy {
-                valid = Value(try targetChanges(carrier, liveWorkers, Value(PlacedSession(carrier).strategy !== "rehome")).length == 0)
+                valid = Value(try targetChanges(carrier, liveWorkers, Value(PlacedSession(carrier).strategy !== "rehome"), adoptable: true).length == 0)
             } else if carrier.truthy {
                 valid = try targetStable(carrier)
             } else { valid = false }
@@ -198,7 +198,7 @@ func retire(_ inv: MovePlan, _ to: Value = .undefined, _ receipt: Receipt, _ pat
         }
         let carrierSafe = { (id: Value, live: Value) throws -> Bool in
             let carrier = PlacedSession(carriers.get(id))
-            if carrier.targetId.truthy { return try targetChanges(carrier.raw, live, Value(carrier.strategy !== "rehome")).length == 0 }
+            if carrier.targetId.truthy { return try targetChanges(carrier.raw, live, Value(carrier.strategy !== "rehome"), adoptable: true).length == 0 }
             return carrier.isPresent ? try untouched(carrier.raw, live, Value(carrier.strategy !== "rehome")).truthy : false
         }
         let groups = { (items: [Value], work: ([Value]) throws -> Void) throws -> [Value] in

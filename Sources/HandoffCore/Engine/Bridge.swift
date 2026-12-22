@@ -538,7 +538,11 @@ func rehomeOwnership(_ row: Value = .undefined, _ liveWorkers: Value = .undefine
 }
 public func retirementOwnership(_ inv: Value = .undefined, _ row: Value = .undefined, _ owner: Value = .undefined, _ liveWorkers: Value = .undefined) throws -> Value { try retirementOwnership(MovePlan(inv), row, owner, liveWorkers) }
 func retirementOwnership(_ inv: MovePlan, _ row: Value = .undefined, _ owner: Value = .undefined, _ liveWorkers: Value = .undefined) throws -> Value {
-    PlacedSession(owner["history"]).strategy === "rehome" || inv.cloudRequested.truthy ? try rehomeOwnership(row, liveWorkers) : try ownership(row, liveWorkers)
+    let history = owner["history"]
+    // A destination record with the source's own record id and transcript is that session, rehomed by an earlier move that never retired it.
+    let rehomedEarlier = MoveTarget(history).recordId.truthy && MoveTarget(history).recordId === MoveSource(row).desktopRecord.sessionId
+        && MoveTarget(history).transcript.truthy && MoveTarget(history).transcript === MoveSource(row).transcript
+    return PlacedSession(history).strategy === "rehome" || inv.cloudRequested.truthy || rehomedEarlier ? try rehomeOwnership(row, liveWorkers) : try ownership(row, liveWorkers)
 }
 func sourceIdentity(_ row: Value = .undefined) throws -> Value {
     let source = MoveSource(row)
@@ -716,7 +720,9 @@ func changed(_ file: Value = .undefined, _ sessionId: Value = .undefined, _ know
     return Value(!known.bridge.isUndefined && Value(data.entries.elements.contains { $0["type"] === "bridge-session" }) !== known.bridge)
 }
 
-func targetChanges(_ row: Value = .undefined, _ liveWorkers: Value = .undefined, _ checkShared: Value = .undefined, _ allowRecordDrift: Value = .undefined) throws -> Value {
+// `adoptable` accepts a rehomed record that Desktop rewrote after loading it, as long as it still names the same session:
+// Desktop edits its own bookkeeping keys when it restores a session, and those keys change between Desktop releases.
+func targetChanges(_ row: Value = .undefined, _ liveWorkers: Value = .undefined, _ checkShared: Value = .undefined, _ allowRecordDrift: Value = .undefined, adoptable: Bool = false) throws -> Value {
     let checkShared = checkShared.isUndefined ? Value(true) : checkShared
     let allowRecordDrift = allowRecordDrift.isUndefined ? Value(false) : allowRecordDrift
     let session = PlacedSession(row)
@@ -744,7 +750,9 @@ func targetChanges(_ row: Value = .undefined, _ liveWorkers: Value = .undefined,
     if currentRecord.truthy {
         do {
             let recordValue = try JSON.parse(currentRecord.asData ?? Data()), record = DesktopRecord(recordValue)
-            if allowRecordDrift.truthy && session.recordSnapshot.truthy {
+            let strictlySame = try session.recordSemantic.truthy && recordSemantic(recordValue) === session.recordSemantic
+            let drift = allowRecordDrift.truthy || adoptable && session.strategy === "rehome" && !strictlySame
+            if drift && session.recordSnapshot.truthy {
                 var rewound = session.strategy === "rehome" && record.cliSessionId !== session.targetId && UUID.test((record.cliSessionId ?? "").description)
                 if rewound { rewound = try priorSessions(recordValue).includes(session.targetId) }
                 if rewound {
@@ -755,7 +763,7 @@ func targetChanges(_ row: Value = .undefined, _ liveWorkers: Value = .undefined,
                     ["sessionId", "cwd", "originCwd"].contains(where: { recordValue[$0] !== session.recordSnapshot[$0] }) ||
                     DesktopRecord(session.recordSnapshot).cliSessionId !== session.targetId || (!rewound && record.cliSessionId !== session.targetId) || record.sessionId !== session.targetRecordId
             } else {
-                recordChanged = try !session.recordSemantic.truthy || recordSemantic(recordValue) !== session.recordSemantic
+                recordChanged = !strictlySame
             }
         } catch { recordChanged = true }
     }
