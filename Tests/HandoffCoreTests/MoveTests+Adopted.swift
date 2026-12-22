@@ -63,4 +63,21 @@ extension Engine.Moves {
         ok(try undo(h.paths)["dest"])
         ok(exists(h.recordFile("P", SOURCE)))
     }
+
+    @Test("a leftover source over a transcript with an unparseable line counts as already there and retires")
+    func leftoverSourceWithBrokenTranscriptRetires() throws {
+        let h = try home()
+        try h.write(SOURCE, [entry("user", 1, nil, SOURCE)])
+        try appendText(h.transcript(SOURCE), "{not json\n")
+        try h.record("P", SOURCE, rehomeRecord())
+        try h.record("T", SOURCE, rehomeRecord())
+        let from = try h.account("P"), to = try h.account("T"), inv = try inventory([from], to, h.paths)
+        deq(inv["blocked"], [])
+        eq(inv["there"].length, 1)
+        let result = try move(inv, to, h.paths)
+        ok(result["ok"])
+        deq(result["receipt"]["failed"], [])
+        ok(!exists(h.recordFile("P", SOURCE)))
+        ok(exists(h.recordFile("T", SOURCE)))
+    }
 }

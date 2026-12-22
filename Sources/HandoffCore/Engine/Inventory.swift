@@ -574,7 +574,7 @@ func inventory(_ from: Value = .undefined, _ to: Value = .undefined, _ paths: Da
     let pending = Value.newArray()
     for s in reps {
         let covered = try covering(s), source = MoveSource(s)
-        if covered.truthy && !source.isInvalid {
+        if covered.truthy {
             source.cloudTargetId = covered["id"]
             there.push(s)
         } else { pending.push(s) }
