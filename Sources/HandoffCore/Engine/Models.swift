@@ -167,6 +167,11 @@ struct MoveSource: RecordHolder {
         get { raw["cloudTargetId"] }
         nonmutating set { raw["cloudTargetId"] = newValue }
     }
+    // The destination's older copy of this session, set aside when this one is placed over it.
+    var replaces: Value {
+        get { raw["replaces"] }
+        nonmutating set { raw["replaces"] = newValue }
+    }
     // A parent absent from both accounts does not hold its fork back; without a listing, assume it exists.
     func parentId(in target: Account) -> Value {
         let parent = desktopRecord.forkedFromSessionId

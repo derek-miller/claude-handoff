@@ -359,13 +359,19 @@ func transferRecords(_ inv: MovePlan, _ to: Value = .undefined, _ paths: DataLay
             do {
                 let parent = s.parentId(in: Account(to))
                 if parent.truthy && !landedRecordIds.has(parent) { throw EngineError("parent Desktop record did not move") }
+                if s.replaces.truthy {
+                    try setAside(DesktopSession(s.replaces), receipt.pending, path.join(paths.state, "quarantine", at.description), RehomeGuard(rehomeGuard).workers) {
+                        try journal["save"].call(true)
+                    }
+                }
                 let row = try rehomeOne(s.raw, to, Value { args in
                     let patch = args.count > 0 ? args[0] : .undefined, durable = args.count > 1 ? args[1] : .undefined
                     Value.assign(receipt.pending, patch)
                     return try journal["save"].call(durable)
                 }, rehomeGuard)
-                receipt.sessions.push(row)
                 let placed = PlacedSession(row)
+                if s.replaces.truthy { placed.displaced = PlacedSession(receipt.pending).displaced }
+                receipt.sessions.push(row)
                 if placed.targetRecordId.truthy { landedRecordIds.add(placed.targetRecordId) }
             } catch {
                 let error = ThrownError(error)
@@ -381,6 +387,7 @@ func transferRecords(_ inv: MovePlan, _ to: Value = .undefined, _ paths: DataLay
                     if Value.string(sha(raw)) !== PlacedSession(receipt.pending).recordSha { throw EngineError(error.raw) }
                     _ = try quarantine(.strings(made), .string(path.join(paths.state, "quarantine", at.description, "failed")))
                 }
+                try putBack(PlacedSession(receipt.pending))
                 receipt.failed.push(Value.spread(["id": s.id, "title": s.title, "error": error.message] as Value, try failureIdentity(s.raw)))
             }
             receipt.pending = .null
@@ -541,7 +548,7 @@ func transferRecords(_ inv: MovePlan, _ to: Value = .undefined, _ paths: DataLay
     _ = try projectLocalFailures(receipt, paths)
     if inv.cloud["later"].length > 0 { try report.call("later", .string(cloud.later.elements.map { RemoteSession($0).title.description }.joined(separator: "\n"))) }
     let retired = try retiredCount(receipt)
-    let superseded = Double(receipt.superseded.length) - toNumber(retired)
+    let superseded = Double(receipt.superseded.length + receipt.sessions.elements.filter { PlacedSession($0).displaced.truthy }.count) - toNumber(retired)
     let pendingCloud = try openCloudChecks(receipt).length
     if pendingCloud > 0 { try report.call("pending", .string(quantity(pendingCloud, "source cloud check"))) }
     if done == 0 && unwound.isEmpty && receipt.superseded.length == 0 && receipt.remote.length == 0 && !receipt.remotePending.truthy && pendingCloud == 0 && !receipt.held["length"].truthy &&

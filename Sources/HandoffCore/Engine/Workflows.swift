@@ -576,6 +576,7 @@ func undoFiles(_ paths: DataLayout, _ options: Value = .undefined) throws -> Val
     if !kept.isEmpty { return ["receipt": receipt.raw, "changed": Value(kept)] }
     let root = path.join(paths.state, "quarantine")
     let blocked: [Value] = try restoreProblems(receipt.superseded ?? [], Value(root)).elements
+        + displacedProblems(receipt.sessions)
         + (try bridgeProblems(receipt.sessions, true)).elements
         + (try taskTransferProblems(receipt.taskTransfers, paths, inspect)).elements
     let schedulerHeld = !blocked.isEmpty && blocked.allSatisfy { $0 === Value(SCHEDULER_OWNS) } && !opts.check.truthy

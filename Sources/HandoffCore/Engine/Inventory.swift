@@ -255,6 +255,19 @@ func cloudInventory(_ cloud: Value = .undefined, _ from: Value = .undefined, _ t
     return out
 }
 
+// The destination's copy of this session, when the source provably continues it: the source lists that copy's
+// transcript among its earlier ones and was active more recently.
+func olderCopy(_ row: MoveSource, in dest: Account) throws -> DesktopSession? {
+    let name = path.basename(row.file.description), record = row.desktopRecord
+    guard let copy = dest.sessions.first(where: { path.basename($0.file) == name }), let id = copy.id else { return nil }
+    let old = copy.record
+    if row.taskFamily.truthy || dest.taskRegistry.notifies(old.sessionId) { return nil }
+    if [record, old].contains(where: { $0.scheduledTaskId.truthy || $0.notifySessionId.truthy }) { return nil }
+    guard record.sessionId.truthy, old.sessionId === record.sessionId, DesktopSession(row.raw).activeAt > copy.activeAt else { return nil }
+    guard try priorSessions(record.raw).includes(Value(id)), try !priorSessions(old.raw).includes(row.id) else { return nil }
+    return copy
+}
+
 func rehomeReason(_ source: Value = .undefined, _ to: Value = .undefined, _ targetIds: Value = .undefined, _ targetNames: Value = .undefined) throws -> Value {
     let row = MoveSource(source), dest = Account(to), family = row.taskFamily, record = row.desktopRecord
     if family["error"].truthy || row.account.taskError.truthy || dest.taskError.truthy {
@@ -269,7 +282,7 @@ func rehomeReason(_ source: Value = .undefined, _ to: Value = .undefined, _ targ
     if !family.truthy && record.notifySessionId.truthy { return "notification route owns the Desktop record" }
     if !family.truthy && row.taskOwned { return "scheduled task registry owns the Desktop record" }
     if targetIds.has(row.id) { return "target session id collision" }
-    if targetNames.has(.string(path.basename(row.file.description))) { return "target Desktop filename collision" }
+    if try targetNames.has(.string(path.basename(row.file.description))) && olderCopy(row, in: dest) == nil { return "target Desktop filename collision" }
     if row.members.contains(where: \.hasWorker) { return .string(WORKER_OWNS) }
     if row.schedulerBusy.truthy { return .string(SCHEDULER_OWNS) }
     return .null
@@ -319,6 +332,7 @@ func localPlan(_ pending: Value = .undefined, _ to: Value = .undefined) throws -
         if reason.truthy { blocked.push(Value.spread(source, ["error": reason])) }
         else {
             MoveSource(source).strategy = "rehome"
+            MoveSource(source).replaces = try olderCopy(MoveSource(source), in: dest)?.raw ?? .null
             move.append(source)
         }
     }
