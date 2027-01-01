@@ -44,7 +44,6 @@ public enum JSON {
         return v
     }
 
-    @discardableResult
     // Sorting keys turns sets and maps into empty objects and byte buffers into objects keyed by index.
     private static func sortedView(_ v: Value) -> Value {
         switch v {
@@ -54,6 +53,7 @@ public enum JSON {
         }
     }
 
+    @discardableResult
     private static func write(_ raw: Value, into out: inout [UInt8], indent: [UInt8], current: [UInt8], key: String?, sorted: Bool = false) throws -> Bool {
         let v = sorted ? raw : toJSON(raw)
         switch v {
@@ -80,7 +80,7 @@ public enum JSON {
             out.append(0x7B)
             var first = true
             // Integer-like keys always come first, in numeric order, even when the rest are sorted.
-            for k in sorted ? o.keys.filter { ValueObject.arrayIndex($0) != nil } + o.keys.filter { ValueObject.arrayIndex($0) == nil }.sorted(by: utf16Less) : o.keys {
+            for k in sorted ? o.keys.filter({ ValueObject.arrayIndex($0) != nil }) + o.keys.filter({ ValueObject.arrayIndex($0) == nil }).sorted(by: utf16Less) : o.keys {
                 let item = sorted ? sortedView(o[k]) : toJSON(o[k])
                 guard serializable(item) else { continue }
                 if !first { out.append(0x2C) }

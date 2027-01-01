@@ -103,7 +103,7 @@ func retire(_ inv: MovePlan, _ to: Value = .undefined, _ receipt: Receipt, _ pat
     let ready = Value.newMap(try owners(inv.sources, carried).elements.map { (OwnedSource($0).source, OwnedSource($0).owner) })
     let expected = Value.newSet(try owners(inv.sources, carrying(inv, Value(landed), gone)).elements.map { OwnedSource($0).source })
     var checkedSources = 0
-    try progress(report, "retire", Value(checkedSources), Value(inv.sources.length))
+    _ = try progress(report, "retire", Value(checkedSources), Value(inv.sources.length))
     for s in inv.sources.elements {
         let source = MoveSource(s)
         var bodyError: Error? = nil
@@ -127,7 +127,7 @@ func retire(_ inv: MovePlan, _ to: Value = .undefined, _ receipt: Receipt, _ pat
             try body()
         } catch { bodyError = error }
         checkedSources += 1
-        try progress(report, "retire", Value(checkedSources), Value(inv.sources.length))
+        _ = try progress(report, "retire", Value(checkedSources), Value(inv.sources.length))
         if let bodyError { throw bodyError }
     }
     try report.call("finalize", "preparing", ["live": true])
@@ -551,23 +551,23 @@ func archiveCloud(_ inv: MovePlan, _ receipt: Receipt, _ save: Value = .undefine
     let plan = inv.cloudPlan
     let matches = (plan.matches ?? []).elements.map(CloudMatch.init).filter { !$0.target.failed.truthy }
     if matches.isEmpty {
-        if !inv.deferredCloudSources["length"].truthy && (!inv.cloudRequested.truthy || plan.checked.truthy) { try progress(report, "cloud", 0, 0) }
+        if !inv.deferredCloudSources["length"].truthy && (!inv.cloudRequested.truthy || plan.checked.truthy) { _ = try progress(report, "cloud", 0, 0) }
         return .undefined
     }
     let client = plan.client, cloud = client.raw
     let failedVerification = Value.newSet(ReceiptVerification(receipt.verification).problems.elements.map { ProblemRow($0).id })
     var archived = 0
     let total = Value(matches.count)
-    try progress(report, "cloud", Value(archived), total, try cloudProgress(receipt, inv.cloud))
+    _ = try progress(report, "cloud", Value(archived), total, try cloudProgress(receipt, inv.cloud))
     for (index, match) in matches.enumerated() {
         let row: Value = match.target.kind === "existing"
             ? match.target.row
             : (receipt.sessions.elements.first { PlacedSession($0).targetId === match.target.id } ?? .undefined)
         let target = PlacedSession(row)
         if failedVerification.has(target.targetId ?? match.target.id) {
-            try addCloudFailure(receipt, inv.cloud, ["id": match.session.id, "title": match.session.title, "error": "local target failed verification, Remote Control source kept"])
+            _ = try addCloudFailure(receipt, inv.cloud, ["id": match.session.id, "title": match.session.title, "error": "local target failed verification, Remote Control source kept"])
             archived += 1
-            try progress(report, "cloud", Value(archived), total, try cloudProgress(receipt, inv.cloud))
+            _ = try progress(report, "cloud", Value(archived), total, try cloudProgress(receipt, inv.cloud))
             continue
         }
         let liveWorkers = try workers()
@@ -583,9 +583,9 @@ func archiveCloud(_ inv: MovePlan, _ receipt: Receipt, _ save: Value = .undefine
             ? try targetChanges(row, liveWorkers, true).length == 0
             : row.truthy ? try untouched(row, liveWorkers).truthy : false
         if try !targetOkay || !retainedUnchanged() {
-            try addCloudFailure(receipt, inv.cloud, ["id": match.session.id, "title": match.session.title, "error": "local target changed before Remote Control archival"])
+            _ = try addCloudFailure(receipt, inv.cloud, ["id": match.session.id, "title": match.session.title, "error": "local target changed before Remote Control archival"])
             archived += 1
-            try progress(report, "cloud", Value(archived), total, try cloudProgress(receipt, inv.cloud))
+            _ = try progress(report, "cloud", Value(archived), total, try cloudProgress(receipt, inv.cloud))
             continue
         }
         var lastEventAt: Value = .null, stateSha: Value = .null
@@ -597,9 +597,9 @@ func archiveCloud(_ inv: MovePlan, _ receipt: Receipt, _ save: Value = .undefine
             if Value(sha(stable(currentConversation))) !== match.conversationSha { throw EngineError("Remote Control history changed since inventory") }
         } catch {
             let error = errorObject(error)
-            try addCloudFailure(receipt, inv.cloud, ["id": match.session.id, "title": match.session.title, "error": ThrownError(object: error).message, "code": try memoryErrorCode(error), "localId": match.target.id])
+            _ = try addCloudFailure(receipt, inv.cloud, ["id": match.session.id, "title": match.session.title, "error": ThrownError(object: error).message, "code": try memoryErrorCode(error), "localId": match.target.id])
             archived += 1
-            try progress(report, "cloud", Value(archived), total, try cloudProgress(receipt, inv.cloud))
+            _ = try progress(report, "cloud", Value(archived), total, try cloudProgress(receipt, inv.cloud))
             continue
         }
         var activation: Value = .undefined
@@ -608,9 +608,9 @@ func archiveCloud(_ inv: MovePlan, _ receipt: Receipt, _ save: Value = .undefine
             activation = try targetActivation(row, Value(keep))
         } catch {
             let error = errorObject(error)
-            try addCloudFailure(receipt, inv.cloud, ["id": match.session.id, "title": match.session.title, "error": ThrownError(object: error).message, "code": try memoryErrorCode(error), "localId": match.target.id])
+            _ = try addCloudFailure(receipt, inv.cloud, ["id": match.session.id, "title": match.session.title, "error": ThrownError(object: error).message, "code": try memoryErrorCode(error), "localId": match.target.id])
             archived += 1
-            try progress(report, "cloud", Value(archived), total, try cloudProgress(receipt, inv.cloud))
+            _ = try progress(report, "cloud", Value(archived), total, try cloudProgress(receipt, inv.cloud))
             continue
         }
         let pending = PendingArchive(Value.spread(try remoteReceipt(match.raw), ["lastEventAt": lastEventAt, "stateSha": stateSha, "activation": activation]))
@@ -618,7 +618,7 @@ func archiveCloud(_ inv: MovePlan, _ receipt: Receipt, _ save: Value = .undefine
         try save.call()
         var attempted = false
         do {
-            try applyActivation(pending.activation, row)
+            _ = try applyActivation(pending.activation, row)
             try save.call()
             let current = StableRemoteRows(try stableRemoteRows(cloud, pending.id))
             if current.marker !== pending.lastEventAt { throw EngineError("Remote Control history changed before archival") }
@@ -653,22 +653,22 @@ func archiveCloud(_ inv: MovePlan, _ receipt: Receipt, _ save: Value = .undefine
             var rolledBack = false
             if !attempted {
                 do {
-                    try rollbackActivation(pending.activation, row)
+                    _ = try rollbackActivation(pending.activation, row)
                     receipt.clear(.remotePending)
                     rolledBack = true
                 } catch {}
             }
-            try addCloudFailure(receipt, inv.cloud, ["id": pending.id, "title": pending.title, "error": ThrownError(object: error).message, "code": try memoryErrorCode(error), "localId": match.target.id])
+            _ = try addCloudFailure(receipt, inv.cloud, ["id": pending.id, "title": pending.title, "error": ThrownError(object: error).message, "code": try memoryErrorCode(error), "localId": match.target.id])
             if !rolledBack {
                 for skipped in matches.dropFirst(index + 1) {
-                    try addCloudFailure(receipt, inv.cloud, ["id": skipped.session.id, "title": skipped.session.title, "error": "not attempted while Remote Control recovery is pending"])
+                    _ = try addCloudFailure(receipt, inv.cloud, ["id": skipped.session.id, "title": skipped.session.title, "error": "not attempted while Remote Control recovery is pending"])
                 }
             }
             try save.call()
             if !rolledBack { break }
         }
         archived += 1
-        try progress(report, "cloud", Value(archived), total, try cloudProgress(receipt, inv.cloud))
+        _ = try progress(report, "cloud", Value(archived), total, try cloudProgress(receipt, inv.cloud))
     }
     if receipt.remote["length"].truthy { try report.call("cloud", .string("\(count(receipt.remote.length)) source mirrors archived")) }
     return .undefined

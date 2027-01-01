@@ -113,7 +113,7 @@ func cloudInventory(_ cloud: Value = .undefined, _ from: Value = .undefined, _ t
         return Swift.max(maximum, order.isFinite ? order : 0)
     }
     // Sessions are analyzed one at a time, so each artifact check runs after the previous one finished.
-    if !sessions.isEmpty { try progress(report, "cloud scan", Value(completed), Value(sessions.count)) }
+    if !sessions.isEmpty { _ = try progress(report, "cloud scan", Value(completed), Value(sessions.count)) }
     let analyze = { (session: Value) throws -> CloudOutcome in
         let listing = RemoteSession(session)
         let result: CloudOutcome
@@ -131,7 +131,7 @@ func cloudInventory(_ cloud: Value = .undefined, _ from: Value = .undefined, _ t
                     return .waiting(row)
                 }
                 if linked.count > 1 { return .blocked(["id": listing.id, "title": listing.title, "account": account, "error": "multiple local targets carry the Remote Control id"]) }
-                try assertRemoteIdle(detail)
+                _ = try assertRemoteIdle(detail)
                 let signature = Value(sha(stable(["id": listing.id, "updatedAt": listing.updatedAt, "lastEventAt": detail["last_event_at"], "status": detail["status"]])))
                 var remote = try cacheLookup(cache, "remote", listing.id, signature)
                 var remoteConversation = remote["conversation"]
@@ -141,7 +141,7 @@ func cloudInventory(_ cloud: Value = .undefined, _ from: Value = .undefined, _ t
                     if remoteConversation.truthy && sha(stable(current)) != sha(stable(remoteConversation)) { throw EngineError("Remote Control history changed since cached analysis") }
                     remoteConversation = current
                     remote = ["conversation": current, "events": try remoteEvents(rows)]
-                    try cacheStore(cache, "remote", listing.id, signature, remote)
+                    _ = try cacheStore(cache, "remote", listing.id, signature, remote)
                 }
                 if !remoteConversation.truthy { try refresh() }
                 let findCovered = { (items: [Value]) throws -> [Value] in
@@ -211,7 +211,7 @@ func cloudInventory(_ cloud: Value = .undefined, _ from: Value = .undefined, _ t
                                             "error": typed ? error["message"] : "Supplemental cloud coverage is uncertain: local artifacts could not be verified"])
                     }
                     // finally
-                    if checked { try cacheStore(cache, "remote", listing.id, signature, remote) }
+                    if checked { _ = try cacheStore(cache, "remote", listing.id, signature, remote) }
                     if let settled { return settled }
                 }
                 return .blocked(["id": listing.id, "title": listing.title, "account": account, "code": "CLOUD_UNPROVEN", "error": .string("not proven to be on this Mac, kept in \(account["label"])")])
@@ -222,13 +222,13 @@ func cloudInventory(_ cloud: Value = .undefined, _ from: Value = .undefined, _ t
                 result = .blocked(["id": listing.id, "title": listing.title, "account": account, "code": try memoryErrorCode(error), "error": .string("Remote Control history unreadable: \(error["message"])")])
             } catch {
                 completed += 1
-                try progress(report, "cloud scan", Value(completed), Value(sessions.count))
+                _ = try progress(report, "cloud scan", Value(completed), Value(sessions.count))
                 throw error
             }
         }
         // finally
         completed += 1
-        try progress(report, "cloud scan", Value(completed), Value(sessions.count))
+        _ = try progress(report, "cloud scan", Value(completed), Value(sessions.count))
         return result
     }
     var at = 0
@@ -437,7 +437,7 @@ func inventory(_ from: Value = .undefined, _ to: Value = .undefined, _ paths: Da
     let sources = from.elements.map(Account.init), target = Account(to)
     let workTotal = sources.reduce(0) { $0 + $1.sessions.count } + target.sessions.count
     var completed = 0
-    try progress(report, "scan", Value(completed), Value(workTotal))
+    _ = try progress(report, "scan", Value(completed), Value(workTotal))
     let cache = try openAnalysisCache(paths, Value(opts.writeCache === true))
     let ctxIndex = try index(Value(paths.pool))
     let ctx: Value = ["index": ctxIndex, "scans": .newMap(), "workers": try workers(opts.processes), "cache": cache]
@@ -498,12 +498,12 @@ func inventory(_ from: Value = .undefined, _ to: Value = .undefined, _ paths: Da
             }
             do { try scan() } catch {
                 completed += 1
-                try progress(report, "scan", Value(completed), Value(workTotal))
+                _ = try progress(report, "scan", Value(completed), Value(workTotal))
                 try check()
                 throw error
             }
             completed += 1
-            try progress(report, "scan", Value(completed), Value(workTotal))
+            _ = try progress(report, "scan", Value(completed), Value(workTotal))
             try check()
         }
     }
@@ -546,12 +546,12 @@ func inventory(_ from: Value = .undefined, _ to: Value = .undefined, _ paths: Da
         }
         do { try scan() } catch {
             completed += 1
-            try progress(report, "scan", Value(completed), Value(workTotal))
+            _ = try progress(report, "scan", Value(completed), Value(workTotal))
             try check()
             throw error
         }
         completed += 1
-        try progress(report, "scan", Value(completed), Value(workTotal))
+        _ = try progress(report, "scan", Value(completed), Value(workTotal))
         try check()
     }
     let forked = ValueSet((found.elements + targets.elements).flatMap { flatPart($0["lineage"] ?? []) })

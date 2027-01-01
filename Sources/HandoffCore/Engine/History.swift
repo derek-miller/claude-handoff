@@ -643,7 +643,7 @@ func artifactStat(_ file: Value = .undefined) throws -> ArtifactStat {
 
 func artifactInputs(_ row: Value = .undefined) throws -> Value {
     let row = CoveredSession(row)
-    if try !UUID.test(row.id.description) || path.basename(row.transcript.description) != "\(row.id).jsonl" || row.desktopRecord.cliSessionId !== row.id {
+    if !UUID.test(row.id.description) || path.basename(row.transcript.description) != "\(row.id).jsonl" || row.desktopRecord.cliSessionId !== row.id {
         throw artifactFail("the linked parent identity is not established")
     }
     let project = try fs.realpath(path.dirname(row.transcript.description)), transcript = path.join(project, "\(row.id).jsonl")
