@@ -58,6 +58,7 @@ extension Engine.Moves {
             ([:], ["sessionId": Value("local_\(id(401))")]),
             ([:], ["scheduledTaskId": "task"]),
             ([:], ["notifySessionId": "route"]),
+            ([:], ["bridgeSessionIds": ["session_old"]]),
         ]
         for (source, copy) in cases {
             let h = try Self.splitCopies(source, copy), before = try Self.originals(h)
@@ -67,6 +68,88 @@ extension Engine.Moves {
             _ = try Self.moveSplit(h)
             deq(try Self.originals(h), before)
         }
+    }
+
+    @Test("a destination copy with a pending update keeps its record")
+    func pendingUpdateStays() throws {
+        let h = try Self.splitCopies(), before = try Self.originals(h), temp = "\(h.recordFile("T", SOURCE)).tmp"
+        try writeText(temp, "{}")
+        match(try Self.moveSplit(h)["receipt"]["failed"][0]["error"], "target Desktop filename collision")
+        deq(try Self.originals(h), before)
+        ok(exists(temp))
+    }
+
+    @Test("a bridge or pending update that appears just before placement keeps the destination copy", arguments: [true, false])
+    func lateOwnershipStays(_ bridge: Bool) throws {
+        let h = try Self.splitCopies(), to = try h.account("T"), file = h.recordFile("T", SOURCE), source = try readText(h.recordFile("P", SOURCE))
+        let report = fn { args in
+            if args.first == "move", args[1] == "0/1" {
+                if bridge { try writeJSON(file, .spread(try readJSON(file), ["bridgeSessionIds": ["session_old"]])) }
+                else { try writeText("\(file).tmp", "{}") }
+            }
+            return .undefined
+        }
+        let result = try move(try inventory([try h.account("P")], to, h.paths), to, h.paths, report)
+        match(result["receipt"]["failed"][0]["error"], "target Desktop filename collision")
+        eq(try readText(h.recordFile("P", SOURCE)), source)
+        eq(try readJSON(file)["cliSessionId"], Value(Self.OLDER))
+    }
+
+    static let NEWEST = id(402), OTHER = id(403)
+
+    // Q holds a third copy, newer than P's, and P also holds an unrelated session.
+    static func threeCopies() throws -> Home {
+        let h = try splitCopies()
+        try h.write(NEWEST, [entry("user", 402, nil, NEWEST)])
+        try h.write(OTHER, [entry("user", 403, nil, OTHER)])
+        try h.record("Q", SOURCE, rehomeRecord(["cliSessionId": Value(NEWEST), "priorCliSessionIds": [Value(OLDER), Value(SOURCE)], "lastActivityAt": 20]))
+        try h.record("P", OTHER, rehomeRecord())
+        return h
+    }
+
+    static func allCopies(_ h: Home) throws -> Value { .spread(try originals(h), ["Q": .string(try readText(h.recordFile("Q", SOURCE)))]) }
+
+    @Test("only the newest of two sources replaces the destination's copy", arguments: [["P", "Q"], ["Q", "P"]])
+    func newestSourceReplaces(_ order: [String]) throws {
+        let h = try Self.threeCopies(), before = try Self.allCopies(h), to = try h.account("T")
+        let result = try executeMove(Value(try order.map { try h.account($0) }), to, h.paths, ["processes": [], "moveOnly": true])
+        eq(try readJSON(h.recordFile("T", SOURCE))["cliSessionId"], Value(Self.NEWEST))
+        ok(!exists(h.recordFile("Q", SOURCE)))
+        ok(exists(h.recordFile("T", Self.OTHER)))
+        deq(result["receipt"]["failed"].map { $0["error"] }, ["target Desktop filename collision"])
+        ok(try undo(h.paths)["dest"])
+        deq(try Self.allCopies(h), before)
+        ok(exists(h.recordFile("P", Self.OTHER)))
+    }
+
+    @Test("a held newest source keeps its claim until it can move")
+    func heldSourceKeepsClaim() throws {
+        let h = try Self.threeCopies(), before = try Self.allCopies(h), to = try h.account("T")
+        _ = try executeMove([try h.account("P"), try h.account("Q")], to, h.paths, ["processes": desktopFixture(Self.NEWEST), "moveOnly": true])
+        deq(try Self.allCopies(h), before)
+        ok(exists(h.recordFile("T", Self.OTHER)))
+        _ = try finishHeld(h.paths, ["processes": []])
+        eq(try readJSON(h.recordFile("T", SOURCE))["cliSessionId"], Value(Self.NEWEST))
+        ok(try undo(h.paths)["dest"])
+        deq(try Self.allCopies(h), before)
+    }
+
+    @Test("a held source never replaces a record the same move placed")
+    func heldSourceKeepsPlacedRecord() throws {
+        let h = try Self.threeCopies()
+        try unlink(h.recordFile("T", SOURCE))
+        let to = try h.account("T")
+        let p = try readText(h.recordFile("P", SOURCE)), q = try readText(h.recordFile("Q", SOURCE))
+        let first = try executeMove([try h.account("P"), try h.account("Q")], to, h.paths, ["processes": desktopFixture(Self.NEWEST), "moveOnly": true])
+        eq(first["receipt"]["held"].length, 1)
+        eq(try readJSON(h.recordFile("T", SOURCE))["cliSessionId"], Value(SOURCE))
+        let finished = try finishHeld(h.paths, ["processes": []])
+        eq(finished["ok"], false)
+        ok(finished["receipt"]["failed"].some { $0["error"].description.contains("already placed a copy") })
+        eq(try readText(h.recordFile("Q", SOURCE)), q)
+        ok(try undo(h.paths)["dest"])
+        eq(try readText(h.recordFile("P", SOURCE)), p)
+        ok(!exists(h.recordFile("T", SOURCE)))
     }
 
     @Test("a destination copy that changes just before placement keeps its record and the source")

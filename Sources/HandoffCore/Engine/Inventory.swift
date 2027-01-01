@@ -255,6 +255,8 @@ func cloudInventory(_ cloud: Value = .undefined, _ from: Value = .undefined, _ t
     return out
 }
 
+let FILENAME_TAKEN = "target Desktop filename collision"
+
 // The destination's copy of this session, when the source provably continues it: the source lists that copy's
 // transcript among its earlier ones and was active more recently.
 func olderCopy(_ row: MoveSource, in dest: Account) throws -> DesktopSession? {
@@ -265,7 +267,11 @@ func olderCopy(_ row: MoveSource, in dest: Account) throws -> DesktopSession? {
     if [record, old].contains(where: { $0.scheduledTaskId.truthy || $0.notifySessionId.truthy }) { return nil }
     guard record.sessionId.truthy, old.sessionId === record.sessionId, DesktopSession(row.raw).activeAt > copy.activeAt else { return nil }
     guard try priorSessions(record.raw).includes(Value(id)), try !priorSessions(old.raw).includes(row.id) else { return nil }
-    return copy
+    return try replaceable(copy.file, old) ? copy : nil
+}
+
+func replaceable(_ file: String, _ record: DesktopRecord) throws -> Bool {
+    !record.bridgeSessionIds["length"].truthy && !exists(Value("\(file).tmp"))
 }
 
 func rehomeReason(_ source: Value = .undefined, _ to: Value = .undefined, _ targetIds: Value = .undefined, _ targetNames: Value = .undefined) throws -> Value {
@@ -282,7 +288,7 @@ func rehomeReason(_ source: Value = .undefined, _ to: Value = .undefined, _ targ
     if !family.truthy && record.notifySessionId.truthy { return "notification route owns the Desktop record" }
     if !family.truthy && row.taskOwned { return "scheduled task registry owns the Desktop record" }
     if targetIds.has(row.id) { return "target session id collision" }
-    if try targetNames.has(.string(path.basename(row.file.description))) && olderCopy(row, in: dest) == nil { return "target Desktop filename collision" }
+    if try targetNames.has(.string(path.basename(row.file.description))) && olderCopy(row, in: dest) == nil { return .string(FILENAME_TAKEN) }
     if row.members.contains(where: \.hasWorker) { return .string(WORKER_OWNS) }
     if row.schedulerBusy.truthy { return .string(SCHEDULER_OWNS) }
     return .null
@@ -296,6 +302,15 @@ func localPlan(_ pending: Value = .undefined, _ to: Value = .undefined) throws -
     let targetNames = ValueSet(dest.sessions.map { Value(path.basename($0.file)) } + dest.unreadable.map { Value(path.basename($0.description)) })
     let reasons = ValueMap()
     for source in pendingRows { reasons.set(source, try rehomeReason(source, to, .set(targetIds), .set(targetNames))) }
+    // Only the newest source may replace a destination copy, even while its worker holds it back.
+    var claims: [String: Value] = [:]
+    for source in pendingRows where !reasons.get(source).truthy || reasons.get(source) === .string(WORKER_OWNS) || reasons.get(source) === .string(SCHEDULER_OWNS) {
+        guard let copy = try olderCopy(MoveSource(source), in: dest) else { continue }
+        guard let claimed = claims[copy.file] else { claims[copy.file] = source; continue }
+        let newer = DesktopSession(source).activeAt > DesktopSession(claimed).activeAt
+        reasons.set(newer ? claimed : source, .string(FILENAME_TAKEN))
+        if newer { claims[copy.file] = source }
+    }
     for family in ValueSet(pendingRows.map { $0["taskFamily"] }.filter { $0.truthy }).values {
         let members = pendingRows.filter { $0["taskFamily"] === family }
         let hardReason = { (row: Value) -> Bool in

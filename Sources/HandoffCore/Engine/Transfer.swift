@@ -360,6 +360,8 @@ func transferRecords(_ inv: MovePlan, _ to: Value = .undefined, _ paths: DataLay
                 let parent = s.parentId(in: Account(to))
                 if parent.truthy && !landedRecordIds.has(parent) { throw EngineError("parent Desktop record did not move") }
                 if s.replaces.truthy {
+                    // Undo can return only one record per path, so a receipt places each path once.
+                    if receipt.sessions.elements.contains(where: { PlacedSession($0).record === .string(made[0]) }) { throw EngineError("this move already placed a copy of this session") }
                     try setAside(DesktopSession(s.replaces), receipt.pending, path.join(paths.state, "quarantine", at.description), RehomeGuard(rehomeGuard).workers) {
                         try journal["save"].call(true)
                     }

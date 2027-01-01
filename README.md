@@ -68,7 +68,7 @@ A session moves only when it's safe to:
 - its forks, parent and scheduled-task family can move together;
 - the destination doesn't already hold a conflicting copy.
 
-An older copy in the destination doesn't conflict when the source lists its transcript as an earlier one and was active more recently. The move parks that copy in quarantine, and undo restores it.
+An older copy in the destination doesn't conflict when the source lists its transcript as an earlier one and was active more recently. If several sources hold newer copies, only the newest replaces it. The move parks the older copy in quarantine, and undo restores it.
 
 Anything that fails a check stays where it is and is listed with the reason.
 

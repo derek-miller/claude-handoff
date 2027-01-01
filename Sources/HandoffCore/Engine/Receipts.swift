@@ -312,7 +312,9 @@ func setAside(_ copy: DesktopSession, _ pending: Value, _ quarantine: String, _ 
     let file = Value(copy.file), raw = try readFile(file)
     if try recordSemantic(JSON.parse(raw.asData ?? Data())) !== recordSemantic(copy.record.raw) { throw EngineError("destination copy changed since inventory") }
     if try ownsWorker(liveWorkers, copy.id.map { Value($0) } ?? .null, copy.record.sessionId).truthy { throw EngineError("running worker kept in destination") }
+    if try !replaceable(copy.file, DesktopRecord(JSON.parse(raw.asData ?? Data()))) { throw EngineError("destination copy has a Remote Control bridge or a pending update") }
     let parked = path.join(quarantine, "displaced", path.basename(copy.file))
+    if exists(Value(parked)) { throw EngineError("this move already replaced the destination copy") }
     PlacedSession(pending).displaced = ["file": file, "parked": Value(parked), "sha": Value(sha(raw))]
     try save()
     try fs.mkdirp(path.dirname(parked))
