@@ -244,6 +244,11 @@ struct PlacedSession {
         get { raw["recordId"] }
         nonmutating set { raw["recordId"] = newValue }
     }
+    // The older copy moved out of this record's path: its file, where it is parked, and its hash.
+    var displaced: Value {
+        get { raw["displaced"] }
+        nonmutating set { raw["displaced"] = newValue }
+    }
     var made: Value {
         get { raw["made"] }
         nonmutating set { raw["made"] = newValue }

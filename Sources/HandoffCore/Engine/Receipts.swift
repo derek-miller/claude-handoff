@@ -307,6 +307,38 @@ func restore(_ plan: Value = .undefined, _ root: Value = .undefined, _ before: V
     return .undefined
 }
 
+// Moves the destination's older copy out of the way of the record about to be placed over it.
+func setAside(_ copy: DesktopSession, _ pending: Value, _ quarantine: String, _ liveWorkers: Value, _ save: () throws -> Void) throws {
+    let file = Value(copy.file), raw = try readFile(file)
+    if try recordSemantic(JSON.parse(raw.asData ?? Data())) !== recordSemantic(copy.record.raw) { throw EngineError("destination copy changed since inventory") }
+    if try ownsWorker(liveWorkers, copy.id.map { Value($0) } ?? .null, copy.record.sessionId).truthy { throw EngineError("running worker kept in destination") }
+    if try !replaceable(copy.file, DesktopRecord(JSON.parse(raw.asData ?? Data()))) { throw EngineError("destination copy has a Remote Control bridge or a pending update") }
+    let parked = path.join(quarantine, "displaced", path.basename(copy.file))
+    if exists(Value(parked)) { throw EngineError("this move already replaced the destination copy") }
+    PlacedSession(pending).displaced = ["file": file, "parked": Value(parked), "sha": Value(sha(raw))]
+    try save()
+    try fs.mkdirp(path.dirname(parked))
+    try fs.rename(copy.file, parked)
+}
+
+// Returns the older copy once the record placed over it is gone. Safe to repeat.
+func putBack(_ row: PlacedSession) throws {
+    let file = row.displaced["file"], parked = row.displaced["parked"]
+    guard row.displaced.truthy, exists(parked), !exists(file) else { return }
+    try fs.rename(parked.description, file.description)
+    let dir = path.dirname(parked.description)
+    if (try? fs.rmdir(dir)) != nil { try? fs.rmdir(path.dirname(dir)) }
+}
+
+func displacedProblems(_ rows: Value) -> [Value] {
+    rows.elements.map(PlacedSession.init).filter { row in
+        guard row.displaced.truthy else { return false }
+        let available = exists(row.displaced["parked"]) ? row.displaced["parked"] : row.displaced["file"]
+        guard let raw = try? readFile(available) else { return true }
+        return Value(sha(raw)) !== row.displaced["sha"]
+    }.map { Value("\($0.title) | replaced destination copy missing or changed") }
+}
+
 func prepareUndo(_ receipt: Receipt, _ paths: DataLayout) throws -> Value {
     let dest = path.join(paths.state, "quarantine", receipt.at.description)
     var plan: [Value] = []
@@ -473,7 +505,15 @@ func finishUndo(_ receipt: Receipt, _ file: Value = .undefined, _ paths: DataLay
     let root = Value(path.join(paths.state, "quarantine"))
     let dest = Value(path.join(root.description, receipt.at.description))
     let superseded = receipt.superseded ?? Value.newArray(), undoing = receipt.undoing ?? Value.newArray()
-    var problems: [Value] = []
+    // An undo interrupted after it returned older copies parks them again, so it can start over.
+    for row in receipt.sessions.elements.map(PlacedSession.init) where row.displaced.truthy {
+        let file = row.displaced["file"].description, parked = row.displaced["parked"].description
+        if !exists(Value(parked)) && exists(Value(path.join(dest.description, path.basename(file)))) && exists(Value(file)) {
+            try fs.mkdirp(path.dirname(parked))
+            try fs.rename(file, parked)
+        }
+    }
+    var problems: [Value] = displacedProblems(receipt.sessions)
     problems += try restoreProblems(superseded, root).elements
     problems += try restoreProblems(undoing, root).elements
     problems += try bridgeProblems(receipt.sessions, true).elements
@@ -523,6 +563,8 @@ func finishUndo(_ receipt: Receipt, _ file: Value = .undefined, _ paths: DataLay
         blocked += try restoreProblems(superseded, root).elements
         return ["receipt": receipt.raw, "restoreProblems": Value(unique(problems + blocked))]
     }
+    for row in receipt.sessions.elements.map(PlacedSession.init) { try putBack(row) }
+    try fs.mkdirp(dest.description)
     try fs.rename(file.description, path.join(dest.description, "receipt.json"))
     return ["receipt": receipt.raw, "dest": dest]
 }
@@ -551,6 +593,8 @@ func rollbackTarget(_ row: Value = .undefined, _ dest: Value = .undefined, _ liv
     let record = locateArtifact(row.record)
     let sidecarArtifact = row.targetDir.truthy ? locateArtifact(row.targetDir) : ArtifactLocation(.null)
     if row.strategy === "rehome" {
+        // Already rolled back: the older copy is at its path again.
+        if row.displaced.truthy && !exists(row.displaced["parked"]) && exists(Value(path.join(dest.description, path.basename(row.record.description)))) { return Value.newArray() }
         let candidates: [Value] = [
             transcript.error,
             !transcript.error.truthy && !transcript.move.truthy ? "transcript missing" : .null,
@@ -572,6 +616,7 @@ func rollbackTarget(_ row: Value = .undefined, _ dest: Value = .undefined, _ liv
                 try fs.mkdirp(dest.description)
                 try fs.rename(record.original.description, record.parked.description)
             }
+            try putBack(row)
         }
         return Value(changes)
     }
@@ -741,11 +786,14 @@ func reconcileFiles(_ paths: DataLayout, _ options: Value = .undefined) throws -
         let id = pendingRow.id, title = pendingRow.title, targetId = pendingRow.targetId, made = pendingRow.made
         let strategy = pendingRow.strategy, creationRequired = pendingRow.creationRequired, created = pendingRow.created
         let found: FileStat? = creationRequired.truthy ? try? fs.stat(made[0].description, bigint: false) : nil
-        let foreign = found.map { !created.raw.truthy || $0.devValue !== created.dev || $0.inoValue !== created.ino } ?? false
+        // The older copy is still, or again, at the record's path, so nothing was placed there.
+        let unplaced = pendingRow.displaced.truthy && !exists(pendingRow.displaced["parked"])
+        let foreign = !unplaced && found.map { !created.raw.truthy || $0.devValue !== created.dev || $0.inoValue !== created.ino } ?? false
         do { _ = try restoreBridge(receipt.pending, Value { _ in try saveJson(p.file, receipt.raw, 2, true) }, inspect) }
         catch { return ["title": "bridge recovery blocked", "error": errorMessage(error)] }
         let used: Value
-        if strategy === "rehome" {
+        if unplaced { used = false }
+        else if strategy === "rehome" {
             let raw: Value? = try? readFile(made[0])
             if let raw { used = Value(pendingRow.recordSha.truthy && Value(sha(raw)) !== pendingRow.recordSha) } else { used = false }
         } else {
@@ -754,7 +802,7 @@ func reconcileFiles(_ paths: DataLayout, _ options: Value = .undefined) throws -
         if (used.truthy || foreign) && taskTransfers.elements.contains(where: { TaskFamily($0).recordIds.includes(Value(path.basename(made[0].description, ".json"))) }) {
             return ["title": "scheduled task recovery blocked", "error": "scheduled task target record changed, recovery remains pending"]
         }
-        if !used.truthy && !foreign {
+        if !used.truthy && !foreign && !unplaced {
             _ = try quarantine(made, failedDirectory, Value { _ in
                 try optCall(options.check, true)
                 if try ownsWorker(workers(inspect.call()), targetId, Value(path.basename(made[0].description, ".json"))).truthy {
@@ -762,6 +810,7 @@ func reconcileFiles(_ paths: DataLayout, _ options: Value = .undefined) throws -
                 }
                 return .undefined
             })
+            try putBack(pendingRow)
         }
         let error: Value = foreign ? "interrupted, independently created target left in place" : used.truthy ? "interrupted, target record changed since, left in place" : "interrupted"
         receipt.failed.push(["id": id, "title": title, "targetId": targetId, "artifacts": made, "retained": and(used, Value(!foreign)), "error": error])
@@ -904,7 +953,7 @@ func parentReferences(_ directories: Value = .undefined, _ snapshots: Value = .u
 }
 
 func undoParentProblems(_ receipt: Receipt) throws -> Value {
-    let removing = Value.newSet(receipt.sessions.elements.map { PlacedSession($0).record })
+    let removing = Value.newSet(receipt.sessions.elements.map(PlacedSession.init).filter { !$0.displaced.truthy }.map(\.record))
     do {
         let parents = try parentReferences(Value.newSet(removing.elements.map { Value(path.dirname($0.description)) }))
         return Value(parents.asMap!.entries.filter { file, parent in !removing.has(file) && removing.has(parent) }

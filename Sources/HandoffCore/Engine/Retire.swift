@@ -54,7 +54,8 @@ func retire(_ inv: MovePlan, _ to: Value = .undefined, _ receipt: Receipt, _ pat
         if parent.truthy { parentIds.append(parent) }
     }
     let requiredParents = Value.newSet(parentIds)
-    let gone = Value.newSet()
+    let displaced = ValueSet(receipt.sessions.elements.map { PlacedSession($0).displaced["file"] }.filter { $0.truthy })
+    let gone = Value.newSet(inv.targets.elements.filter { displaced.has(MoveTarget($0).session.file) })
     let blocked = Value.newSet()
     let sourceRows = Value.newMap()
     let targetRows = Value.newMap()
