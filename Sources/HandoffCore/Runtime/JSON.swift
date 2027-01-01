@@ -80,7 +80,7 @@ public enum JSON {
             out.append(0x7B)
             var first = true
             // Integer-like keys always come first, in numeric order, even when the rest are sorted.
-            for k in sorted ? o.keys.filter { ValueObject.arrayIndex($0) != nil } + o.keys.filter { ValueObject.arrayIndex($0) == nil }.sorted(by: utf16Less) : o.keys {
+            for k in sorted ? o.keys.filter({ ValueObject.arrayIndex($0) != nil }) + o.keys.filter({ ValueObject.arrayIndex($0) == nil }).sorted(by: utf16Less) : o.keys {
                 let item = sorted ? sortedView(o[k]) : toJSON(o[k])
                 guard serializable(item) else { continue }
                 if !first { out.append(0x2C) }
@@ -89,7 +89,7 @@ public enum JSON {
                 quote(k, into: &out)
                 out.append(0x3A)
                 if !indent.isEmpty { out.append(0x20) }
-                try write(item, into: &out, indent: indent, current: inner, key: nil, sorted: sorted)
+                _ = try write(item, into: &out, indent: indent, current: inner, key: nil, sorted: sorted)
             }
             if !first && !indent.isEmpty { out.append(0x0A); out.append(contentsOf: current) }
             out.append(0x7D)

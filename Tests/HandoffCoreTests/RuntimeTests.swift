@@ -5,7 +5,7 @@ import XCTest
 // writes must match what Claude Desktop and Claude Code produce, byte for byte.
 final class RuntimeTests: XCTestCase {
     func testNumberToString() {
-        let cases: [Double] = [0, -0.0, 1, -1, 0.1, 1e21, 1e-7, 123456789012345680000, 1.5e-7, 5e-324, 1.7976931348623157e308, 0.000001, 1234.5678, 9007199254740992, 100, 1e20, -1e-6]
+        let cases: [Double] = [0, -0.0, 1, -1, 0.1, 1e21, 1e-7, 123456789012345683968, 1.5e-7, 5e-324, 1.7976931348623157e308, 0.000001, 1234.5678, 9007199254740992, 100, 1e20, -1e-6]
         let node = ["0", "0", "1", "-1", "0.1", "1e+21", "1e-7", "123456789012345680000", "1.5e-7", "5e-324", "1.7976931348623157e+308", "0.000001", "1234.5678", "9007199254740992", "100", "100000000000000000000", "-0.000001"]
         XCTAssertEqual(cases.map(numberString), node)
     }

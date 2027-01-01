@@ -35,7 +35,7 @@ func parse(_ argv: [String]) throws -> CLIArgs {
         else if a == "--pair" {
             i += 1
             let parts = try value(i).description.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
-            guard parts.count == 2, try UUID.test(parts[0]), try UUID.test(parts[1]) else { throw EngineError("--pair takes <account uuid>/<org uuid>") }
+            guard parts.count == 2, UUID.test(parts[0]), UUID.test(parts[1]) else { throw EngineError("--pair takes <account uuid>/<org uuid>") }
             args.pair = ["account": .string(parts[0]), "org": .string(parts[1])]
         }
         else if a == "--version" || a == "-v" { args.version = true }

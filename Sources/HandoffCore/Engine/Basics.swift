@@ -388,7 +388,7 @@ func inspector(_ paths: DataLayout, _ options: Value = .undefined) throws -> Val
 }
 public func keptCopy(_ receipt: Value = .undefined) throws -> Value { try keptCopy(Receipt(receipt)) }
 func keptCopy(_ receipt: Receipt) throws -> Value {
-    let linked = ValueSet(try (receipt.failed ?? []).elements.map(FailedSession.init).filter { !$0.cloudAccount.truthy }
+    let linked = ValueSet((receipt.failed ?? []).elements.map(FailedSession.init).filter { !$0.cloudAccount.truthy }
         .flatMap { row in (row.sources ?? []).elements.flatMap { source in (FailureSource(source).remoteIds ?? []).elements } })
     return Value { args in
         let row = FailedSession(arg(args, 0))
