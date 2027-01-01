@@ -44,7 +44,6 @@ public enum JSON {
         return v
     }
 
-    @discardableResult
     // Sorting keys turns sets and maps into empty objects and byte buffers into objects keyed by index.
     private static func sortedView(_ v: Value) -> Value {
         switch v {
@@ -54,6 +53,7 @@ public enum JSON {
         }
     }
 
+    @discardableResult
     private static func write(_ raw: Value, into out: inout [UInt8], indent: [UInt8], current: [UInt8], key: String?, sorted: Bool = false) throws -> Bool {
         let v = sorted ? raw : toJSON(raw)
         switch v {
@@ -89,7 +89,7 @@ public enum JSON {
                 quote(k, into: &out)
                 out.append(0x3A)
                 if !indent.isEmpty { out.append(0x20) }
-                _ = try write(item, into: &out, indent: indent, current: inner, key: nil, sorted: sorted)
+                try write(item, into: &out, indent: indent, current: inner, key: nil, sorted: sorted)
             }
             if !first && !indent.isEmpty { out.append(0x0A); out.append(contentsOf: current) }
             out.append(0x7D)
